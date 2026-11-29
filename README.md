@@ -1,6 +1,5 @@
-# ToTS — Traffic over Turn Server
+# ToTS — Tun over Trusted Services
 
-**Development draft, 2026-11-12:** the 40 Mbit/s target is not achieved. Live speed measurements were made with a background VPN reportedly enabled and need an isolated repeat. Normal client startup no longer blocks on every worker passing a health probe; workers connect in the background and the TUN transmit path waits for the first healthy worker. See [current status](PROJECT_STATUS.md) and [the throughput investigation](docs/THROUGHPUT-RESULTS.md) before treating this snapshot as a release.
 
 ToTS carries encrypted L3 VPN packets through VK Calls TURN/UDP, the direct WebRTC-side ingress, SaluteJazz RTP media, Yandex Docs WebSocket, Mail.ru Docs WebSocket, Cups.online Centrifugo rooms, or MAX Calls TURN/WebRTC signaling. The client runs an independent worker pool, keeps latency-sensitive small UDP pinned to one healthy worker, stripes bulk TCP/large UDP across workers in bounded flowlets, and can rebuild a failed worker on the preferred provider or a configured fallback. Windows IPv4 Internet egress through both providers has been verified against three IP services, with clean timed exits and full-tunnel route removal. The same Jazz config also passed a reconnect probe. See [test results](docs/TEST-RESULTS.md).
 
@@ -240,3 +239,6 @@ cargo build --workspace --release
 Distribute the built Windows executable with its matching official AMD64 `wintun.dll`, and include `LICENSE`, `NOTICE` and the Jazz MIT license. The Android release archive contains `jniLibs/arm64-v8a/libtots.so`, `jniLibs/armeabi-v7a/libtots.so`, and `jniLibs/x86_64/libtots.so`; each is an executable PIE despite the `.so` filename. The Linux server package also needs the systemd unit and network setup script. Preserve `/var/lib/tots/tots.db` and `/etc/tots/server.env` when upgrading. Archive delivery does not require a pull request or published release.
 
 [AGENT.MD](AGENT.MD) describes architecture and ownership; [PROJECT_STATUS.md](PROJECT_STATUS.md) separates implementation from verified behavior. ToTS is a reference implementation and has not received an independent security audit.
+
+## Credits
+**ToTS** - Powered by **LaLune Team**
