@@ -76,6 +76,7 @@ jobs:
           if-no-files-found: error
 
   macos-client:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -329,6 +330,13 @@ jobs:
 
   publish:
     needs: [linux-server, linux-client, macos-client, windows-client, android-package, openwrt-client]
+    if: >-
+      ${{ !cancelled()
+      && needs.linux-server.result == 'success'
+      && needs.linux-client.result == 'success'
+      && needs.windows-client.result == 'success'
+      && needs.android-package.result == 'success'
+      && needs.openwrt-client.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -379,7 +387,7 @@ jobs:
           files: |
             release-assets/tots-server-x86_64-unknown-linux-gnu.tar.gz
             release-assets/tots-client-x86_64-unknown-linux-gnu.tar.gz
-            release-assets/tots-client-*-apple-darwin.tar.gz
+            ${{ needs.macos-client.result == 'success' && 'release-assets/tots-client-*-apple-darwin.tar.gz' || '' }}
             release-assets/tots-client-x86_64-pc-windows-msvc.zip
             release-assets/tots-android-multiabi.zip
             release-assets/tots-openwrt-aarch64.tar.gz
