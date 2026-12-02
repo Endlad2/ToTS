@@ -61,15 +61,7 @@ impl Db {
             let now = Utc::now();
             let expires = now + Duration::days(days.clamp(1, 3650));
             let c = Self::conn(&p)?;
-            let provider_s = match provider {
-                ProviderName::Vk => "vk",
-                ProviderName::Jazz => "jazz",
-                ProviderName::YaDocs => "ya-docs",
-                ProviderName::MailDocs => "mail-docs",
-                ProviderName::Cups => "cups",
-                ProviderName::Max => "max",
-                ProviderName::Unknown => "unknown",
-            };
+            let provider_s = provider.as_str();
             c.execute(
                 "INSERT INTO configs(device_id,password,provider,provider_data,created_at,expires_at,revoked) VALUES(?1,?2,?3,?4,?5,?6,0) ON CONFLICT(device_id) DO UPDATE SET password=excluded.password,provider=excluded.provider,provider_data=excluded.provider_data,expires_at=excluded.expires_at,revoked=0",
                 params![
@@ -121,6 +113,7 @@ impl Db {
                 "mail-docs" => ProviderName::MailDocs,
                 "cups" => ProviderName::Cups,
                 "max" => ProviderName::Max,
+                "telemost" => ProviderName::Telemost,
                 _ => ProviderName::Unknown,
             };
             let provider_data = serde_json::from_str(&pd)?;

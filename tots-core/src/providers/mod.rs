@@ -40,6 +40,8 @@ pub mod jazz;
 pub mod mail_docs;
 #[path = "../../../Providers/max.rs"]
 pub mod max;
+#[path = "../../../Providers/telemost.rs"]
+pub mod telemost;
 #[path = "../../../Providers/vk.rs"]
 pub mod vk;
 #[path = "../../../Providers/ya_docs.rs"]
@@ -53,6 +55,7 @@ pub fn make_provider(name: &ProviderName) -> Result<Box<dyn Provider>> {
         ProviderName::MailDocs => Ok(Box::new(mail_docs::MailDocsProvider)),
         ProviderName::Cups => Ok(Box::new(cups::CupsProvider)),
         ProviderName::Max => Ok(Box::new(max::MaxProvider::default())),
+        ProviderName::Telemost => Ok(Box::new(telemost::TelemostProvider)),
         ProviderName::Unknown => Err(Error::Provider("unknown provider".into())),
     }
 }

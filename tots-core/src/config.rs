@@ -19,18 +19,21 @@ pub enum ProviderName {
     Cups,
     #[serde(rename = "max")]
     Max,
+    #[serde(rename = "telemost")]
+    Telemost,
     #[serde(other)]
     Unknown,
 }
 
 impl ProviderName {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Vk,
         Self::Jazz,
         Self::YaDocs,
         Self::MailDocs,
         Self::Cups,
         Self::Max,
+        Self::Telemost,
     ];
 
     pub fn parse(value: &str) -> Result<Self> {
@@ -41,6 +44,7 @@ impl ProviderName {
             "mail-docs" | "maildocs" | "mailru" => Ok(Self::MailDocs),
             "cups" | "cupsonline" | "cups-online" => Ok(Self::Cups),
             "max" | "max.ru" | "max-messenger" => Ok(Self::Max),
+            "telemost" => Ok(Self::Telemost),
             other => Err(Error::Config(format!("unsupported provider {other:?}"))),
         }
     }
@@ -53,6 +57,7 @@ impl ProviderName {
             Self::MailDocs => "mail-docs",
             Self::Cups => "cups",
             Self::Max => "max",
+            Self::Telemost => "telemost",
             Self::Unknown => "unknown",
         }
     }
@@ -68,7 +73,7 @@ pub struct ConnectionConfig {
     pub device_id: Uuid,
     /// Preferred provider. Additional providers can be present in `provider_data`.
     pub provider: ProviderName,
-    /// Multi-provider layout keyed by provider: vk/jazz/ya-docs/mail-docs/cups/max.
+    /// Multi-provider layout keyed by provider name.
     /// Legacy single-provider objects are still accepted for old server DB rows/config URIs.
     #[serde(default)]
     pub provider_data: Value,
@@ -248,6 +253,9 @@ fn validate_provider(provider: ProviderName, data: &Value) -> Result<()> {
                     "provider_data.max.access_token is required".into(),
                 ));
             }
+        }
+        ProviderName::Telemost => {
+            crate::providers::telemost::configured_room(data)?;
         }
         ProviderName::Unknown => return Err(Error::Config("unknown provider".into())),
     }

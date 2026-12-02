@@ -42,6 +42,12 @@ For parallel Jazz workers, request `"jazz": {"worker_count": 30}` and run the re
 
 Jazz also accepts the diagnostic `media_carrier` option: `audio` (default), `audio-wallclock` (same audio transport with timestamps derived from elapsed time), or `vp8-experimental` (opaque video RTP envelope). The API applies it to both server bridges and client worker rooms. The video variant adds VP8 framing metadata for forwarding tests; it is not a VP8 video encoder. Check the throughput report for physical-provider evidence before choosing an experimental carrier.
 
+For Yandex Telemost, set `"provider": "telemost"` and `"provider_data": {"telemost": {"join_link": "https://telemost.yandex.ru/j/<meeting-id>"}}` when creating a config. Use an existing meeting that admits guests. Links on `telemost.yandex.com` and `telemost.360.yandex.ru` are normalized for the guest API. ToTS uses Telemost signalling and VP8 RTP adapted from olcRTC. Each desktop or Android client shares one media session across its independent encrypted ToTS workers.
+
+```bash
+tots-client --config "$TOTS_URI" --n 30 --relay-only --probe-only --no-egress-pinning
+```
+
 Native document/room providers use the same worker/fallback machinery:
 
 ```json
@@ -94,7 +100,7 @@ Useful options:
 | --- | --- |
 | `--config URI` | Decode one server-issued `tots://` config. |
 | `--n N` | Run `N` independent transport workers (1..256). |
-| `--workers_percent JSON` | Optional preferred provider split across any configured `vk`/`jazz`/`ya-docs`/`mail-docs`/`cups`/`max`; values must sum to 100. |
+| `--workers_percent JSON` | Preferred worker split across configured providers, including `telemost`. Percentages must sum to 100. |
 | `--mtu N` | Override the IPv4 TUN MTU, including with `--config`; valid range 576..1400. |
 | `--relay-only` | Exclude the direct VPS/WebRTC-side UDP path; use provider relay/native transport. |
 | `--probe-only` | Wait for every requested encrypted worker without opening TUN or installing routes. |

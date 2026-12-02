@@ -8,6 +8,7 @@ mod invite;
 mod rtc;
 mod session;
 mod snapshot;
+pub mod telemost;
 
 // Same physical-egress policy and WebSocket helper that `tots-core` uses. Both
 // files are included verbatim so the SDK's signalling and ICE sockets leave

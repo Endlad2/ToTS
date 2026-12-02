@@ -6,17 +6,24 @@ use std::time::Duration;
 pub(crate) const VIDEO_WIDTH: u16 = 1280;
 pub(crate) const VIDEO_HEIGHT: u16 = 720;
 
+// Minimal valid VP8 keyframe from olcRTC's vp8channel/wire.go.
+const TELEMOST_KEYFRAME: &[u8] = &[
+    0x30, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x10, 0x00, 0x10, 0x00, 0x00, 0x47, 0x08, 0x85, 0x85, 0x88,
+    0x99, 0x84, 0x88, 0xfc,
+];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MediaCarrier {
     #[default]
     Audio,
     AudioWallclock,
     Vp8Experimental,
+    Vp8Telemost,
 }
 
 impl MediaCarrier {
     pub(crate) fn is_video(self) -> bool {
-        self == Self::Vp8Experimental
+        matches!(self, Self::Vp8Experimental | Self::Vp8Telemost)
     }
     pub(crate) fn track_type(self) -> &'static str {
         if self.is_video() {
@@ -53,14 +60,22 @@ impl MediaCarrier {
         if !self.is_video() {
             return fragment.to_vec();
         }
-        let mut payload = Vec::with_capacity(fragment.len() + if first { 14 } else { 4 });
+        let frame_header = if self == Self::Vp8Telemost {
+            TELEMOST_KEYFRAME.len()
+        } else {
+            10
+        };
+        let mut payload =
+            Vec::with_capacity(fragment.len() + 4 + if first { frame_header } else { 0 });
         payload.extend_from_slice(&[
             if first { 0x90 } else { 0x80 },
             0x80,
             0x80 | ((picture >> 8) as u8 & 0x7f),
             picture as u8,
         ]);
-        if first {
+        if first && self == Self::Vp8Telemost {
+            payload.extend_from_slice(TELEMOST_KEYFRAME);
+        } else if first {
             // Header shape only: keyframe tag, sync code and dimensions; opaque bytes follow.
             let tag = ((frame_len as u32) << 5) | 0x10;
             payload.extend_from_slice(&tag.to_le_bytes()[..3]);
@@ -104,7 +119,10 @@ impl MediaCarrier {
                 offset += 1;
             }
         }
-        if descriptor & 0x10 != 0 {
+        if descriptor & 0x10 != 0 && self == Self::Vp8Telemost {
+            payload.get(offset..)?.strip_prefix(TELEMOST_KEYFRAME)?;
+            offset += TELEMOST_KEYFRAME.len();
+        } else if descriptor & 0x10 != 0 {
             let header = payload.get(offset..offset + 10)?;
             if header[0] & 0x1f != 0x10
                 || header[3..6] != [0x9d, 0x01, 0x2a]
@@ -139,6 +157,18 @@ pub(crate) fn wallclock_timestamp(elapsed: Duration, rate: u32, last: u64) -> u6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn telemost_keyframe_wraps_and_recovers_tots_fragments() {
+        let carrier = MediaCarrier::Vp8Telemost;
+        let fragment = b"TOTS\x01opaque ToTS fragment";
+        let first = carrier.wrap_fragment(fragment, true, fragment.len(), 10);
+        assert_eq!(&first[4..24], TELEMOST_KEYFRAME);
+        assert_eq!(carrier.unwrap_fragment(&first), Some(fragment.as_slice()));
+        assert!(carrier.unwrap_fragment(&first[..23]).is_none());
+        let next = carrier.wrap_fragment(fragment, false, fragment.len(), 10);
+        assert_eq!(carrier.unwrap_fragment(&next), Some(fragment.as_slice()));
+    }
     #[test]
     fn video_envelope_preserves_opaque_fragment_bytes_and_marks_frame_start() {
         let carrier = MediaCarrier::Vp8Experimental;

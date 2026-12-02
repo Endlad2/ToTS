@@ -317,6 +317,7 @@ impl WorkerManager {
         let mail_docs_target = target_count(&manager.slots, ProviderName::MailDocs);
         let cups_target = target_count(&manager.slots, ProviderName::Cups);
         let max_target = target_count(&manager.slots, ProviderName::Max);
+        let telemost_target = target_count(&manager.slots, ProviderName::Telemost);
         info!(
             workers,
             workers_vk_target = vk_target,
@@ -325,6 +326,7 @@ impl WorkerManager {
             workers_mail_docs_target = mail_docs_target,
             workers_cups_target = cups_target,
             workers_max_target = max_target,
+            workers_telemost_target = telemost_target,
             startup_parallelism = STARTUP_PARALLELISM,
             "worker supervisors launched"
         );
@@ -494,12 +496,14 @@ impl WorkerManager {
         let mut mail_docs_workers = 0usize;
         let mut cups_workers = 0usize;
         let mut max_workers = 0usize;
+        let mut telemost_workers = 0usize;
         let vk_target = target_count(&self.slots, ProviderName::Vk);
         let jazz_target = target_count(&self.slots, ProviderName::Jazz);
         let ya_docs_target = target_count(&self.slots, ProviderName::YaDocs);
         let mail_docs_target = target_count(&self.slots, ProviderName::MailDocs);
         let cups_target = target_count(&self.slots, ProviderName::Cups);
         let max_target = target_count(&self.slots, ProviderName::Max);
+        let telemost_target = target_count(&self.slots, ProviderName::Telemost);
         let mut cwnd_bytes = 0usize;
         let mut inflight_bytes = 0usize;
         let mut rtt_min_us = u128::MAX;
@@ -576,6 +580,7 @@ impl WorkerManager {
                     Some(ProviderName::MailDocs) => mail_docs_workers += 1,
                     Some(ProviderName::Cups) => cups_workers += 1,
                     Some(ProviderName::Max) => max_workers += 1,
+                    Some(ProviderName::Telemost) => telemost_workers += 1,
                     _ => {}
                 }
             }
@@ -592,12 +597,14 @@ impl WorkerManager {
             workers_mail_docs = mail_docs_workers,
             workers_cups = cups_workers,
             workers_max = max_workers,
+            workers_telemost = telemost_workers,
             workers_vk_target = vk_target,
             workers_jazz_target = jazz_target,
             workers_ya_docs_target = ya_docs_target,
             workers_mail_docs_target = mail_docs_target,
             workers_cups_target = cups_target,
             workers_max_target = max_target,
+            workers_telemost_target = telemost_target,
             turn_credentials_seen = self.bootstraps.credential_count(),
             cwnd_bytes,
             inflight_bytes,
@@ -873,7 +880,15 @@ async fn connect_path(
     };
     let peer_ip = cfg.peer_ip()?;
     let mut candidates: Vec<Arc<dyn DatagramPath>> = Vec::new();
-    let native_path = match provider.connect_native(&data).await {
+    let native = if provider_name == ProviderName::Telemost {
+        bootstraps.telemost
+            .connect(&data, cfg.device_id, engine.session_id())
+            .await
+            .map(Some)
+    } else {
+        provider.connect_native(&data).await
+    };
+    let native_path = match native {
         Ok(path) => path,
         Err(error) => {
             if provider_name != ProviderName::Vk {

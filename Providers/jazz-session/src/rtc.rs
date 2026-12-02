@@ -92,6 +92,11 @@ pub(crate) struct DataPlane {
 }
 
 impl DataPlane {
+    pub(crate) fn connected(&self) -> bool {
+        self.publisher_connected.load(Ordering::Acquire)
+            && self.subscriber_connected.load(Ordering::Acquire)
+    }
+
     pub(crate) async fn wait_ready(&self, timeout: std::time::Duration) -> Result<(), MediaError> {
         let wait = async {
             loop {
@@ -170,7 +175,8 @@ impl DataPlane {
                     // RFC 3551 marks the start of a talkspurt. Setting it on the
                     // single packet of every message would reset talkspurt state
                     // in strict receivers on every datagram.
-                    marker: packet_count > 1 && index + 1 == packet_count,
+                    marker: (self.carrier == MediaCarrier::Vp8Telemost || packet_count > 1)
+                        && index + 1 == packet_count,
                     sequence_number: clock.0,
                     timestamp,
                     ..Default::default()
@@ -1019,6 +1025,33 @@ impl Media {
 
     pub(crate) fn data_plane(&self) -> DataPlane {
         self.data.clone()
+    }
+
+    pub(crate) fn connection_failed(&self) -> bool {
+        [&self.publisher, &self.subscriber].iter().any(|peer| {
+            matches!(
+                peer.pc.connection_state(),
+                RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
+            )
+        })
+    }
+
+    pub(crate) async fn remote_ipv4s(&self) -> Vec<std::net::Ipv4Addr> {
+        let mut addresses = Vec::new();
+        for peer in [&self.publisher, &self.subscriber] {
+            if let Some(pair) = peer
+                .pc
+                .dtls_transport()
+                .ice_transport()
+                .get_selected_candidate_pair()
+                .await
+            {
+                if let Ok(ip) = pair.remote.address.parse() {
+                    addresses.push(ip);
+                }
+            }
+        }
+        addresses
     }
 
     pub(crate) async fn configure(&self, ice_servers: &Value) -> Result<(), MediaError> {

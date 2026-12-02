@@ -23,7 +23,7 @@ pub struct ApiState {
 pub struct CreateRequest {
     /// Preferred provider. provider_data can contain additional fallbacks.
     pub provider: String,
-    /// Multi-provider layout: {"vk": {...}, "jazz": {...}, "ya-docs": {...}, "mail-docs": {...}, "cups": {...}}.
+    /// Connection settings keyed by provider name.
     pub provider_data: Value,
     pub password: String,
     pub device_id: Uuid,
@@ -126,7 +126,7 @@ async fn create(
         Vec::new()
     };
 
-    match provision_extra_native(&mut provider_data, s.args.turn_listen).await {
+    match provision_extra_native(&mut provider_data, req.device_id, s.args.turn_listen).await {
         Ok(mut extra) => bridges.append(&mut extra),
         Err(error) => {
             close_rooms(bridges).await;
@@ -274,14 +274,19 @@ where
 
 async fn provision_extra_native(
     provider_data: &mut Value,
+    device_id: Uuid,
     target: std::net::SocketAddr,
 ) -> anyhow::Result<Vec<NativeBridge>> {
     let mut bridges = Vec::new();
-    for provider in [ProviderName::YaDocs, ProviderName::MailDocs] {
+    for provider in [
+        ProviderName::YaDocs,
+        ProviderName::MailDocs,
+        ProviderName::Telemost,
+    ] {
         let Some(data) = provider_data.get(provider.as_str()).cloned() else {
             continue;
         };
-        match start_url_provider_bridges(provider, &data, target).await {
+        match start_url_provider_bridges(provider, &data, device_id, target).await {
             Ok(mut created) => bridges.append(&mut created),
             Err(error) => {
                 close_rooms(bridges).await;
@@ -331,8 +336,19 @@ async fn provision_extra_native(
 async fn start_url_provider_bridges(
     provider: ProviderName,
     data: &Value,
+    device_id: Uuid,
     target: std::net::SocketAddr,
 ) -> anyhow::Result<Vec<NativeBridge>> {
+    if provider == ProviderName::Telemost {
+        let path = tots_core::providers::telemost::connect_server(data, device_id).await?;
+        return match NativeBridge::start(path.clone(), target).await {
+            Ok(bridge) => Ok(vec![bridge]),
+            Err(error) => {
+                let _ = path.close().await;
+                Err(error)
+            }
+        };
+    }
     let count = match provider {
         ProviderName::YaDocs => tots_core::providers::ya_docs::configured_urls(data)?.len(),
         ProviderName::MailDocs => tots_core::providers::mail_docs::configured_urls(data)?.len(),
@@ -527,11 +543,15 @@ async fn restore_extra_native(state: &ApiState) {
     };
     for device in devices {
         let mut bridges = Vec::new();
-        for provider in [ProviderName::YaDocs, ProviderName::MailDocs] {
+        for provider in [
+            ProviderName::YaDocs,
+            ProviderName::MailDocs,
+            ProviderName::Telemost,
+        ] {
             let Some(data) = provider_entry(device.provider, &device.provider_data, provider) else {
                 continue;
             };
-            match start_url_provider_bridges(provider, data, state.args.turn_listen).await {
+            match start_url_provider_bridges(provider, data, device.device_id, state.args.turn_listen).await {
                 Ok(mut restored) => bridges.append(&mut restored),
                 Err(error) => tracing::warn!(device_id=%device.device_id, provider=provider.as_str(), %error, "native provider restore failed"),
             }
@@ -596,9 +616,15 @@ async fn restore_extra_native(state: &ApiState) {
 }
 
 fn has_native_provider(primary: ProviderName, data: &Value) -> bool {
-    [ProviderName::Jazz, ProviderName::YaDocs, ProviderName::MailDocs, ProviderName::Cups]
-        .into_iter()
-        .any(|provider| provider_entry(primary, data, provider).is_some())
+    [
+        ProviderName::Jazz,
+        ProviderName::YaDocs,
+        ProviderName::MailDocs,
+        ProviderName::Cups,
+        ProviderName::Telemost,
+    ]
+    .into_iter()
+    .any(|provider| provider_entry(primary, data, provider).is_some())
 }
 
 async fn prune_rooms(state: &ApiState) {
@@ -652,8 +678,8 @@ async fn repair_dead_bridges(state: &ApiState, id: Uuid) {
     };
     let Some(jazz) = provider_entry(device.provider, &device.provider_data, ProviderName::Jazz)
     else {
-        // Only Jazz rooms are re-joinable from persisted invites; other native
-        // providers rebuild through restore on the next configuration change.
+        // Telemost handles reconnects inside its bridge. Only Jazz uses
+        // the repair loop below.
         return;
     };
     let (Ok(links), Ok(carrier)) = (
@@ -808,6 +834,9 @@ fn normalize_provider_data(primary: ProviderName, value: Value) -> Result<Value,
     }
     if let Some(data) = value.get("mail-docs") {
         tots_core::providers::mail_docs::configured_urls(data).map_err(|error| error.to_string())?;
+    }
+    if let Some(data) = value.get("telemost") {
+        tots_core::providers::telemost::configured_room(data).map_err(|error| error.to_string())?;
     }
     Ok(value)
 }
