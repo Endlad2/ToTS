@@ -6,7 +6,7 @@ use tots_core::config::ConnectionConfig;
 
 pub enum TunHandle {
     Device(tun::AsyncDevice),
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "linux")))]
     Fd(tokio::fs::File),
 }
 
@@ -14,7 +14,7 @@ pub fn index(tun: &TunHandle) -> Result<i32> {
     use tun::AbstractDevice;
     match tun {
         TunHandle::Device(dev) => Ok(dev.tun_index()?),
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "linux")))]
         TunHandle::Fd(_) => anyhow::bail!("automatic routes require a managed TUN device"),
     }
 }
@@ -26,12 +26,25 @@ pub async fn open(cfg: &ConnectionConfig, name: &str, fd: Option<i32>) -> Result
     }
     #[cfg(unix)]
     if let Some(fd) = fd {
-        use std::os::fd::FromRawFd;
         if fd < 0 {
             bail!("invalid --tun-fd");
         }
-        let f = unsafe { std::fs::File::from_raw_fd(fd) };
-        return Ok(TunHandle::Fd(tokio::fs::File::from_std(f)));
+        #[cfg(target_os = "linux")]
+        {
+            // The host configures the inherited interface. Use the same
+            // nonblocking packet I/O as for a TUN created by this client.
+            let mut config = tun::Configuration::default();
+            config.raw_fd(fd).tun_name(name).mtu(cfg.mtu as u16);
+            return Ok(TunHandle::Device(
+                tun::create_as_async(&config).context("open inherited Linux TUN")?,
+            ));
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            use std::os::fd::FromRawFd;
+            let file = unsafe { std::fs::File::from_raw_fd(fd) };
+            return Ok(TunHandle::Fd(tokio::fs::File::from_std(file)));
+        }
     }
     let mut c = tun::Configuration::default();
     c.tun_name(name)
@@ -80,7 +93,7 @@ pub async fn run(
 ) -> Result<()> {
     match tun {
         TunHandle::Device(dev) => run_io(dev, manager, inbound).await,
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "linux")))]
         TunHandle::Fd(file) => run_io(file, manager, inbound).await,
     }
 }
@@ -118,6 +131,46 @@ where
     };
     tokio::select! {r=tx=>r?,r=rx=>r?};
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod inherited_tun_tests {
+    use super::*;
+    use std::{os::fd::IntoRawFd, time::Duration};
+
+    #[tokio::test]
+    async fn inherited_tun_can_write_while_waiting_for_a_packet() {
+        let (host, peer) = tokio::net::UnixDatagram::pair().unwrap();
+        let fd = host.into_std().unwrap().into_raw_fd();
+        let config = ConnectionConfig {
+            version: 1,
+            peer: "203.0.113.1".into(),
+            webrtc_port: 7800,
+            turn_port: 7801,
+            password: "fixture-password".into(),
+            device_id: uuid::Uuid::new_v4(),
+            provider: tots_core::config::ProviderName::Vk,
+            provider_data: serde_json::json!({}),
+            mtu: 1200,
+        };
+        let TunHandle::Device(device) = open(&config, "tots0", Some(fd)).await.unwrap();
+        let (mut reader, mut writer) = tokio::io::split(device);
+        let mut received = [0; 4];
+        let transfer = async {
+            tokio::join!(reader.read_exact(&mut received), async {
+                writer.write_all(b"ping").await.unwrap();
+                let mut packet = [0; 4];
+                assert_eq!(peer.recv(&mut packet).await.unwrap(), 4);
+                assert_eq!(&packet, b"ping");
+                peer.send(b"pong").await.unwrap();
+            })
+        };
+        let (read, ()) = tokio::time::timeout(Duration::from_secs(2), transfer)
+            .await
+            .expect("an idle TUN read must not block a write");
+        read.unwrap();
+        assert_eq!(&received, b"pong");
+    }
 }
 
 #[cfg(all(test, target_os = "windows"))]
