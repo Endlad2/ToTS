@@ -36,3 +36,5 @@ argon2 = "0.5"
 jazz-session = { path = "../Providers/jazz-session" }
 kolibri-net = { git = "https://github.com/KometTeam/kolibri", package = "kolibri-net", version = "0.1.4" }
 rmpv = "1"
+wb-chat = { path = "../Providers/wb-chat" }
+webrtc = "0.17"

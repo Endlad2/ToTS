@@ -282,6 +282,7 @@ async fn provision_extra_native(
         ProviderName::YaDocs,
         ProviderName::MailDocs,
         ProviderName::Telemost,
+        ProviderName::WbChat,
     ] {
         let Some(data) = provider_data.get(provider.as_str()).cloned() else {
             continue;
@@ -339,8 +340,12 @@ async fn start_url_provider_bridges(
     device_id: Uuid,
     target: std::net::SocketAddr,
 ) -> anyhow::Result<Vec<NativeBridge>> {
-    if provider == ProviderName::Telemost {
-        let path = tots_core::providers::telemost::connect_server(data, device_id).await?;
+    let native = match provider {
+        ProviderName::Telemost => Some(tots_core::providers::telemost::connect_server(data, device_id).await?),
+        ProviderName::WbChat => Some(tots_core::providers::wb_chat::connect_server(data, device_id).await?),
+        _ => None,
+    };
+    if let Some(path) = native {
         return match NativeBridge::start(path.clone(), target).await {
             Ok(bridge) => Ok(vec![bridge]),
             Err(error) => {
@@ -547,6 +552,7 @@ async fn restore_extra_native(state: &ApiState) {
             ProviderName::YaDocs,
             ProviderName::MailDocs,
             ProviderName::Telemost,
+            ProviderName::WbChat,
         ] {
             let Some(data) = provider_entry(device.provider, &device.provider_data, provider) else {
                 continue;
@@ -622,6 +628,7 @@ fn has_native_provider(primary: ProviderName, data: &Value) -> bool {
         ProviderName::MailDocs,
         ProviderName::Cups,
         ProviderName::Telemost,
+        ProviderName::WbChat,
     ]
     .into_iter()
     .any(|provider| provider_entry(primary, data, provider).is_some())
@@ -837,6 +844,9 @@ fn normalize_provider_data(primary: ProviderName, value: Value) -> Result<Value,
     }
     if let Some(data) = value.get("telemost") {
         tots_core::providers::telemost::configured_room(data).map_err(|error| error.to_string())?;
+    }
+    if let Some(data) = value.get("wb-chat") {
+        tots_core::providers::wb_chat::accounts(data).map_err(|error| error.to_string())?;
     }
     Ok(value)
 }

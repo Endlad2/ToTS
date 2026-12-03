@@ -8,3 +8,5 @@
 .vscode/
 /dist
 .cargo-home/
+
+*.wb-session

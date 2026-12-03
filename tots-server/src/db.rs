@@ -114,6 +114,7 @@ impl Db {
                 "cups" => ProviderName::Cups,
                 "max" => ProviderName::Max,
                 "telemost" => ProviderName::Telemost,
+                "wb-chat" => ProviderName::WbChat,
                 _ => ProviderName::Unknown,
             };
             let provider_data = serde_json::from_str(&pd)?;

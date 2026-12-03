@@ -51,6 +51,7 @@ pub struct BootstrapPool {
     state: Mutex<State>,
     stopped: std::sync::atomic::AtomicBool,
     credentials_seen: AtomicUsize,
+    pub(crate) wb_chat: tots_core::providers::wb_chat::WbChatPool,
     pub(crate) telemost: tots_core::providers::telemost::TelemostPool,
 }
 
@@ -66,6 +67,7 @@ impl BootstrapPool {
         Self {
             stopped: std::sync::atomic::AtomicBool::new(false),
             credentials_seen: AtomicUsize::new(0),
+            wb_chat: Default::default(),
             telemost: Default::default(),
             state: Mutex::new(State {
                 owned: Vec::new(),

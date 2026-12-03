@@ -545,6 +545,7 @@ impl WorkerManager {
         let mut cups_workers = 0usize;
         let mut max_workers = 0usize;
         let mut telemost_workers = 0usize;
+        let mut wb_chat_workers = 0usize;
         let vk_target = target_count(&self.slots, ProviderName::Vk);
         let jazz_target = target_count(&self.slots, ProviderName::Jazz);
         let ya_docs_target = target_count(&self.slots, ProviderName::YaDocs);
@@ -633,6 +634,7 @@ impl WorkerManager {
                     Some(ProviderName::Cups) => cups_workers += 1,
                     Some(ProviderName::Max) => max_workers += 1,
                     Some(ProviderName::Telemost) => telemost_workers += 1,
+                    Some(ProviderName::WbChat) => wb_chat_workers += 1,
                     _ => {}
                 }
             }
@@ -650,6 +652,7 @@ impl WorkerManager {
             workers_cups = cups_workers,
             workers_max = max_workers,
             workers_telemost = telemost_workers,
+            workers_wb_chat = wb_chat_workers,
             workers_vk_target = vk_target,
             workers_jazz_target = jazz_target,
             workers_ya_docs_target = ya_docs_target,
@@ -937,7 +940,12 @@ async fn connect_path(
     };
     let peer_ip = cfg.peer_ip()?;
     let mut candidates: Vec<Arc<dyn DatagramPath>> = Vec::new();
-    let native = if provider_name == ProviderName::Telemost {
+    let native = if provider_name == ProviderName::WbChat {
+        bootstraps.wb_chat
+            .connect(&data, cfg.device_id, engine.session_id())
+            .await
+            .map(Some)
+    } else if provider_name == ProviderName::Telemost {
         bootstraps.telemost
             .connect(&data, cfg.device_id, engine.session_id())
             .await

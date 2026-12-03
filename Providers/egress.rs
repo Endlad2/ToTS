@@ -487,6 +487,10 @@ pub fn udp_socket_for(
 
 /// Source address to bind for an outbound connection to `remote`.
 pub fn outbound_bind(remote: SocketAddr) -> SocketAddr {
+    outbound_bind_with_address(remote, ensure().and_then(|egress| egress.address()))
+}
+
+fn outbound_bind_with_address(remote: SocketAddr, address: Option<Ipv4Addr>) -> SocketAddr {
     let wildcard = if remote.is_ipv4() {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)
     } else {
@@ -495,7 +499,7 @@ pub fn outbound_bind(remote: SocketAddr) -> SocketAddr {
     if remote.ip().is_loopback() {
         return wildcard;
     }
-    match ensure().and_then(|egress| egress.address()) {
+    match address {
         Some(address) if remote.is_ipv4() => {
             SocketAddr::new(IpAddr::V4(address), 0)
         }
@@ -672,13 +676,12 @@ mod tests {
         // A provider connection must originate from the underlay address so the OS
         // cannot send it through the TUN, but loopback traffic (tests, local
         // bridges) must never be rewritten.
+        let address: Ipv4Addr = "192.0.2.10".parse().unwrap();
         let loopback: SocketAddr = "127.0.0.1:9".parse().unwrap();
-        assert!(outbound_bind(loopback).ip().is_unspecified());
+        assert!(outbound_bind_with_address(loopback, Some(address)).ip().is_unspecified());
         let provider: SocketAddr = "203.0.113.7:443".parse().unwrap();
-        match ensure().and_then(|egress| egress.address()) {
-            Some(address) => assert_eq!(outbound_bind(provider).ip(), IpAddr::V4(address)),
-            None => assert!(outbound_bind(provider).ip().is_unspecified()),
-        }
+        assert_eq!(outbound_bind_with_address(provider, Some(address)).ip(), IpAddr::V4(address));
+        assert!(outbound_bind_with_address(provider, None).ip().is_unspecified());
     }
 
     #[test]

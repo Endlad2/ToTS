@@ -21,12 +21,14 @@ pub enum ProviderName {
     Max,
     #[serde(rename = "telemost")]
     Telemost,
+    #[serde(rename = "wb-chat")]
+    WbChat,
     #[serde(other)]
     Unknown,
 }
 
 impl ProviderName {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Vk,
         Self::Jazz,
         Self::YaDocs,
@@ -34,6 +36,7 @@ impl ProviderName {
         Self::Cups,
         Self::Max,
         Self::Telemost,
+        Self::WbChat,
     ];
 
     pub fn parse(value: &str) -> Result<Self> {
@@ -45,6 +48,7 @@ impl ProviderName {
             "cups" | "cupsonline" | "cups-online" => Ok(Self::Cups),
             "max" | "max.ru" | "max-messenger" => Ok(Self::Max),
             "telemost" => Ok(Self::Telemost),
+            "wb-chat" | "wbchat" => Ok(Self::WbChat),
             other => Err(Error::Config(format!("unsupported provider {other:?}"))),
         }
     }
@@ -58,6 +62,7 @@ impl ProviderName {
             Self::Cups => "cups",
             Self::Max => "max",
             Self::Telemost => "telemost",
+            Self::WbChat => "wb-chat",
             Self::Unknown => "unknown",
         }
     }
@@ -256,6 +261,9 @@ fn validate_provider(provider: ProviderName, data: &Value) -> Result<()> {
         }
         ProviderName::Telemost => {
             crate::providers::telemost::configured_room(data)?;
+        }
+        ProviderName::WbChat => {
+            crate::providers::wb_chat::accounts(data)?;
         }
         ProviderName::Unknown => return Err(Error::Config("unknown provider".into())),
     }

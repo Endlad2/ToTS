@@ -46,6 +46,8 @@ pub mod telemost;
 pub mod vk;
 #[path = "../../../Providers/ya_docs.rs"]
 pub mod ya_docs;
+#[path = "../../../Providers/wb_chat.rs"]
+pub mod wb_chat;
 
 pub fn make_provider(name: &ProviderName) -> Result<Box<dyn Provider>> {
     match name {
@@ -56,6 +58,7 @@ pub fn make_provider(name: &ProviderName) -> Result<Box<dyn Provider>> {
         ProviderName::Cups => Ok(Box::new(cups::CupsProvider)),
         ProviderName::Max => Ok(Box::new(max::MaxProvider::default())),
         ProviderName::Telemost => Ok(Box::new(telemost::TelemostProvider)),
+        ProviderName::WbChat => Ok(Box::new(wb_chat::WbChatProvider)),
         ProviderName::Unknown => Err(Error::Provider("unknown provider".into())),
     }
 }

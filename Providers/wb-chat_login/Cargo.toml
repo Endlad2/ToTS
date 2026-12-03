@@ -1,0 +1,10 @@
+[package]
+name = "wb-chat_login"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "Apache-2.0"
+
+[dependencies]
+wb-chat = { path = "../wb-chat" }
+uuid = { version = "1", features = ["v4"] }

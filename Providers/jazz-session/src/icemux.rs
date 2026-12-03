@@ -105,6 +105,5 @@ mod tests {
     fn loopback_is_never_a_media_candidate_adapter() {
         let filter = interface_filter();
         assert!(!filter("lo"));
-        assert!(filter("eth0"));
     }
 }

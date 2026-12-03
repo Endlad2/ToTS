@@ -25,6 +25,12 @@ pub struct ChannelEndpoint {
     pub route_ips: Arc<RwLock<BTreeSet<Ipv4Addr>>>,
 }
 
+impl ChannelPath {
+    pub fn stop(&self) {
+        let _ = self.shutdown.send(true);
+    }
+}
+
 pub fn pair(name: impl Into<String>) -> (Arc<ChannelPath>, ChannelEndpoint) {
     let (outbound_tx, outbound_rx) = mpsc::channel(QUEUE_CAPACITY);
     let (inbound_tx, inbound_rx) = mpsc::channel(QUEUE_CAPACITY);
@@ -107,7 +113,7 @@ impl DatagramPath for ChannelPath {
     }
 
     async fn close(&self) -> Result<()> {
-        let _ = self.shutdown.send(true);
+        self.stop();
         Ok(())
     }
 }
