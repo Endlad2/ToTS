@@ -857,16 +857,10 @@ fn normalize_provider_data(primary: ProviderName, value: Value) -> Result<Value,
         tots_core::providers::telemost::configured_room(data).map_err(|error| error.to_string())?;
     }
     if let Some(data) = value.get("max") {
-        // The account session and the bound group come from `--max_connect`.
-        tots_core::providers::max::group_id(data).map_err(|error| error.to_string())?;
-        if data
-            .get("access_token")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or_default()
-            .is_empty()
-        {
-            return Err("provider_data.max.access_token is required".into());
+        // MAX keeps both the account and the group on the client, so a server
+        // config carries no provider data at all: it only names the relay.
+        if !data.is_object() {
+            return Err("provider_data.max must be an object".into());
         }
     }
     if let Some(data) = value.get("wb-chat") {
@@ -1293,17 +1287,11 @@ mod tests {
     }
 
     #[test]
-    fn max_provider_data_requires_a_bound_group() {
-        assert!(normalize_provider_data(
-            ProviderName::Max,
-            json!({"access_token":"max-secret"}),
-        )
-        .is_err());
-        assert!(normalize_provider_data(
-            ProviderName::Max,
-            json!({"access_token":"max-secret","group_id":"80425095163241"}),
-        )
-        .is_err());
+    fn max_provider_data_is_empty_on_the_server() {
+        // The server only names the relay; the client supplies its own binding.
+        let empty = normalize_provider_data(ProviderName::Max, json!({})).unwrap();
+        assert_eq!(empty["max"], json!({}));
+        assert!(normalize_provider_data(ProviderName::Max, json!({"max": 1})).is_err());
     }
 
     #[tokio::test]

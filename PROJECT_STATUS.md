@@ -72,6 +72,17 @@ Phones publish the assignment as `max-turn.json`; the core reads it through `TOT
 
 Measured on the operator's VPS (31.77.148.203) with a real MAX account and the bound group: `--probe-only --n 50` reported **50/50 healthy MAX workers**, both from the operator's machine and from the VPS itself, and `POST /v1/configs` accepted the MAX provider data. A full-throughput run through the tunnel was not completed in this session (the benchmark needs a second host to avoid the client/server loopback on the same box), so no Mbit/s figure is claimed here.
 
+## MAX: account and group stay on the client (2026-12-04)
+
+A MAX config no longer carries an account, and the server never learns the group.
+
+* The MAX session is the one open in the browser profile (desktop) or the app WebView (phones). The provider drives that page over the DevTools protocol; `access_token`, `device_id` and the browser `user_agent` are neither read out nor stored.
+* `--max_connect` returns and saves only `group_url` + `group_id`, and its page probe reports just whether a session exists.
+* The server's `provider_data.max` is `{}` — it only announces the relay. `POST /v1/configs` stores no group, token or device id, and the panel refuses a request that tries to send one.
+* LaLune owns the binding: the «Привязать» button writes `max-binding.json`, and the desktop, Android and OpenWrt argument builders pass `provider_data.max.group_id` when they start the core. The core reads the binding as a fallback when the group is absent.
+
+A config can therefore be shared without handing out a MAX account, and the server cannot see which chat carries the call.
+
 ## OpenWrt build target (2026-11-21)
 
 Added a dedicated `tots-openwrt` workspace crate. It is a thin OpenWrt binary

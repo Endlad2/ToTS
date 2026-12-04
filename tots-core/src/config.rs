@@ -247,22 +247,10 @@ fn validate_provider(provider: ProviderName, data: &Value) -> Result<()> {
             }
         }
         ProviderName::Max => {
-            if data
-                .get("access_token")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or_default()
-                .is_empty()
-            {
-                return Err(Error::Config(
-                    "provider_data.max.access_token is required".into(),
-                ));
-            }
-            // The call must run inside the group the user bound, so the address
-            // is part of the configuration instead of something a provider
-            // creates on the fly.
-            crate::providers::max::group_id(data)
-                .map_err(|_| Error::Config("provider_data.max.group_id is required".into()))?;
+            // Neither the MAX account nor the group belongs in a config: the
+            // server only announces that MAX is the relay, and the client's own
+            // binding supplies everything else. A config that still carries
+            // either is accepted for compatibility but never required.
         }
         ProviderName::Telemost => {
             crate::providers::telemost::configured_room(data)?;
@@ -350,20 +338,13 @@ mod tests {
         assert!(c.provider_data_for(ProviderName::Vk).is_some());
     }
     #[test]
-    fn max_provider_requires_a_bound_account_and_group() {
-        let mut config = base(serde_json::json!({
-            "max": {"access_token": "test-access-token", "group_id": "-80425095163241"}
-        }));
+    fn max_provider_config_carries_nothing_client_side() {
+        // A server config says only "relay through MAX": the account and the
+        // group live in the client's own binding.
+        let mut config = base(serde_json::json!({"max": {}}));
         config.provider = ProviderName::Max;
         assert!(config.validate().is_ok());
-
-        config.provider_data = serde_json::json!({"max": {"access_token": "test-access-token"}});
-        assert!(config.validate().is_err());
-        config.provider_data =
-            serde_json::json!({"max": {"access_token": "test-access-token", "group_id": "80425095163241"}});
-        assert!(config.validate().is_err());
-        config.provider_data = serde_json::json!({"max": {}});
-        assert!(config.validate().is_err());
+        assert_eq!(config.provider_data, serde_json::json!({"max": {}}));
         assert_eq!(ProviderName::parse("MAX").unwrap(), ProviderName::Max);
         assert_eq!(ProviderName::Max.as_str(), "max");
     }

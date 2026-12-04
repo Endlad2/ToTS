@@ -38,13 +38,13 @@ const BINDING_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Same shape LaLune persists and injects into `provider_data.max`.
+/// The bound group. The MAX session itself stays in the browser profile: the
+/// provider drives the logged-in page, so no account secret is ever read,
+/// stored or sent anywhere.
 #[derive(Debug)]
 pub struct Binding {
     pub group_url: String,
     pub group_id: String,
-    pub access_token: String,
-    pub device_id: String,
-    pub user_agent: Value,
 }
 
 impl Binding {
@@ -54,22 +54,13 @@ impl Binding {
     pub fn load(path: &Path) -> Option<Self> {
         let raw = std::fs::read(path).ok()?;
         let value: Value = serde_json::from_slice(&raw).ok()?;
-        let text = |key: &str| {
-            value
-                .get(key)
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-        };
-        let group_url = text("group_url")?;
+        let group_url = value
+            .get("group_url")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())?
+            .to_owned();
         let group_id = group_id_from_url(&group_url)?;
-        Some(Self {
-            group_url,
-            group_id,
-            access_token: text("access_token")?,
-            device_id: text("device_id")?,
-            user_agent: value.get("user_agent").cloned().unwrap_or(Value::Null),
-        })
+        Some(Self { group_url, group_id })
     }
 
     /// Persist the binding so LaLune can inject it into `provider_data.max` and
@@ -96,44 +87,19 @@ impl Binding {
         json!({
             "group_url": self.group_url,
             "group_id": self.group_id,
-            "access_token": self.access_token,
-            "device_id": self.device_id,
-            "user_agent": self.user_agent,
         })
     }
 }
 
-/// Page-side probe. Reads the MAX web session from `localStorage` and reports
-/// the current address, so the group is only accepted once MAX itself has
-/// stored a usable token for the logged-in account.
+/// Page-side probe. Reports the current address and whether MAX itself has
+/// stored a session, so a group is only accepted once the user is really
+/// logged in. The session value is never read out.
 const PROBE: &str = r#"(() => {
     const url = location.href;
     let auth = null;
     try { auth = JSON.parse(localStorage.getItem('__oneme_auth') || 'null'); } catch (e) { auth = null; }
     const token = auth && typeof auth.token === 'string' ? auth.token : null;
-    const parse = value => { try { return JSON.parse(value); } catch (e) { return value; } };
-    const fields = value => value && typeof value === 'object'
-        ? [value.deviceId, value.device_id, value.deviceID, value.device && value.device.id]
-        : [];
-    const candidates = [...fields(auth)];
-    const keys = ['__oneme_device_id', '__oneme_deviceId', 'oneme_device_id', 'deviceId', 'device_id', 'deviceID'];
-    for (const key of keys) {
-        const value = parse(localStorage.getItem(key));
-        candidates.push(value, ...fields(value));
-    }
-    for (const key of Object.keys(localStorage)) {
-        if (key.startsWith('__oneme_')) candidates.push(...fields(parse(localStorage.getItem(key))));
-    }
-    const device = candidates.find(value => typeof value === 'string' && /^[^\s]{4,128}$/.test(value)) || null;
-    return {
-        url,
-        token,
-        device,
-        agent: navigator.userAgent,
-        locale: navigator.language,
-        screen: screen.width + 'x' + screen.height + ' ' + devicePixelRatio + 'x',
-        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    };
+    return { url, loggedIn: typeof token === 'string' && token.length > 0 };
 })()"#;
 
 /// Accept only the canonical group address `https://web.max.ru/-<digits>`.
@@ -451,7 +417,6 @@ async fn probe(websocket: &str, announced: &mut bool, report: &mut bool) -> Resu
             return Ok(None);
         }
         let url = value.get("url").and_then(Value::as_str).unwrap_or_default();
-        let token = value.get("token").and_then(Value::as_str).unwrap_or_default();
         let group_url = url.trim_end_matches('/');
         let Some(group_id) = group_id_from_url(group_url) else {
             if !*announced {
@@ -460,40 +425,16 @@ async fn probe(websocket: &str, announced: &mut bool, report: &mut bool) -> Resu
             }
             return Ok(None);
         };
-        if token.is_empty() {
+        if value.get("loggedIn").and_then(Value::as_bool) != Some(true) {
             if !*report {
                 *report = true;
                 eprintln!("Группа открыта, но MAX ещё не сохранил сессию аккаунта — ждём.");
             }
             return Ok(None);
         }
-        let device = value.get("device").and_then(Value::as_str).unwrap_or_default();
-        if device.is_empty() {
-            if !*report {
-                *report = true;
-                eprintln!("MAX не отдал идентификатор устройства — ждём.");
-            }
-            return Ok(None);
-        }
-        let user_agent = json!({
-            "deviceType": "WEB",
-            "pushDeviceType": "WEBPUSH",
-            "appVersion": "26.12.1",
-            "deviceName": "Chrome",
-            "osVersion": if cfg!(windows) { "Windows" } else if cfg!(target_os = "macos") { "macOS" } else { "Linux" },
-            "locale": value.get("locale").and_then(Value::as_str).unwrap_or("ru"),
-            "deviceLocale": value.get("locale").and_then(Value::as_str).unwrap_or("ru"),
-            "screen": value.get("screen").and_then(Value::as_str).unwrap_or("1920x1080 1.0x"),
-            "timezone": value.get("zone").and_then(Value::as_str).unwrap_or("Europe/Moscow"),
-            "headerUserAgent": value.get("agent").and_then(Value::as_str).unwrap_or_default(),
-            "isPwa": false,
-        });
         return Ok(Some(Binding {
             group_url: group_url.to_owned(),
             group_id,
-            access_token: token.to_owned(),
-            device_id: device.to_owned(),
-            user_agent,
         }));
     }
 }

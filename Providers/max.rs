@@ -4,11 +4,11 @@
 //! mobile application:
 //!
 //! 1. `--max_connect` (desktop) or the LaLune WebView (phones) logs the user in
-//!    and records the group that will carry the call. That step yields the web
-//!    session (`access_token`, `device_id`, browser `user_agent`) and `group_id`.
-//! 2. This provider logs into MAX with that session over the web WebSocket,
-//!    exchanges the account call token for a Calls session, starts/joins the
-//!    call *inside the bound group* and reads the ICE/TURN assignment for it.
+//!    and records only the group that will carry the call.
+//! 2. While the tunnel runs, that same logged-in page stays open (headless
+//!    browser or a hidden WebView) and supplies the call: its own application
+//!    socket, the call token and the ICE/TURN assignment. No account secret is
+//!    read by this provider, stored in a config or sent to the server.
 //! 3. Workers carry the tunnel through that TURN allocation; the ToTS server is
 //!    the exit to the Internet, exactly like the VK provider.
 //!
@@ -76,16 +76,50 @@ impl MaxPool {
 }
 
 fn cache_key(data: &Value) -> Result<String> {
-    let token = data
-        .get("access_token")
+    group_id(&resolved(data)?)
+}
+
+/// `provider_data.max` completed with the group bound on this device.
+///
+/// The MAX session is the one open in the browser/WebView, so there is nothing
+/// secret to resolve here: the config may name the group, and otherwise the
+/// binding written by `--max_connect` (or the phone app) supplies it.
+pub fn resolved(data: &Value) -> Result<Value> {
+    let mut merged = data.as_object().cloned().unwrap_or_default();
+    let missing_group = merged
+        .get("group_id")
         .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let group = group_id(data)?;
-    if token.is_empty() {
-        return Err(Error::Provider("provider_data.max.access_token is required".into()));
+        .map(str::trim)
+        .unwrap_or_default()
+        .is_empty();
+    if missing_group {
+        if let Some(group) = local_binding().and_then(|binding| binding.get("group_id").cloned()) {
+            merged.insert("group_id".into(), group);
+        }
     }
-    Ok(format!("{group}\u{0}{token}"))
+    group_id(&Value::Object(merged.clone())).map_err(|_| {
+        Error::Provider("MAX не привязан: нажмите «Привязать» в настройках ToTS".into())
+    })?;
+    Ok(Value::Object(merged))
+}
+
+/// The account binding written by `--max_connect` or the phone app.
+fn local_binding() -> Option<Value> {
+    let path = std::env::var_os("TOTS_MAX_BINDING")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            let home = std::env::var_os(if cfg!(windows) { "APPDATA" } else { "HOME" })?;
+            let base = std::path::PathBuf::from(home);
+            let base = if cfg!(target_os = "macos") {
+                base.join("Library/Application Support")
+            } else {
+                base
+            };
+            Some(base.join(".la-lune").join("max-binding.json"))
+        })?;
+    let raw = std::fs::read(path).ok()?;
+    serde_json::from_slice(&raw).ok()
 }
 
 /// The bound group. Accepts the canonical `-<digits>` form and the
@@ -112,24 +146,17 @@ pub fn group_id(data: &Value) -> Result<String> {
 #[async_trait]
 impl Provider for MaxProvider {
     async fn bootstrap(&self, data: &Value) -> Result<ProviderBootstrap> {
-        let access_token = data
-            .get("access_token")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|token| !token.is_empty())
-            .ok_or_else(|| Error::Provider("provider_data.max.access_token is required".into()))?
-            .to_owned();
-        let group_id = group_id(data)?;
+        let data = resolved(data)?;
+        let group_id = group_id(&data)?;
         // The page owns the only MAX socket this account may have, so the
         // assignment is produced there and only the TURN data crosses over.
-        let assignment = assignment(data).await?;
+        let assignment = assignment(&data).await?;
         let turn = vec![TurnCredentials {
             urls: assignment.urls.clone(),
             username: assignment.username.clone(),
             password: assignment.password.clone(),
         }];
         let stun_urls = assignment.stun.clone();
-        let _ = access_token;
         Ok(ProviderBootstrap {
             turn,
             stun_urls,
