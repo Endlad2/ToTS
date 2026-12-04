@@ -53,6 +53,7 @@ pub struct BootstrapPool {
     credentials_seen: AtomicUsize,
     pub(crate) wb_chat: tots_core::providers::wb_chat::WbChatPool,
     pub(crate) telemost: tots_core::providers::telemost::TelemostPool,
+    pub(crate) max: tots_core::providers::max::MaxPool,
 }
 
 impl BootstrapPool {
@@ -69,6 +70,7 @@ impl BootstrapPool {
             credentials_seen: AtomicUsize::new(0),
             wb_chat: Default::default(),
             telemost: Default::default(),
+            max: Default::default(),
             state: Mutex::new(State {
                 owned: Vec::new(),
                 next_link: 0,

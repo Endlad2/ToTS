@@ -43,6 +43,18 @@ Removed the blocking all-workers-health barrier from normal Android and desktop 
 No live MAX token or Android APK host was available, and this archive has no Rust toolchain. `Cargo.lock` could not be regenerated here; the first normal Cargo build must resolve the new `kolibri-net` git dependency before using `--locked`. Compile/live-provider verification remains outstanding.
 
 
+## MAX transport rebound to the browser session (2026-12-04)
+
+The MAX provider no longer impersonates the Android application through the Komet protocol. A MAX account that logs in through a desktop browser profile or a phone WebView is now the only login path, which is what MAX itself sees for ordinary users.
+
+`tots-client --max_connect` opens MAX in Google Chrome, Chromium or Microsoft Edge with a dedicated persistent profile (`.la-lune/max-browser`) and drives it over the DevTools protocol, so no Python, .NET or Playwright runtime is required on Windows, macOS or Linux. It waits for the address `https://web.max.ru/-<digits>`, reads the account session (`__oneme_auth` token plus the stored device id) from that page and prints one JSON line with `group_url`, `group_id`, `access_token`, `device_id` and `user_agent`. The result is saved to `.la-lune/max-binding.json` (0600) and reused: the next run reopens the bound group in the same profile, so changing the binding never asks for the login again. LaLune exposes `GET/POST/DELETE /tots/max/binding`; the UI asks "Оставить эту привязку?" and reopens the picker on "Нет" while keeping the session.
+
+`Providers/max.rs` logs in with that session over the MAX web WebSocket (`wss://api.oneme.ru/websocket`, opcodes 6 → 19 → 158), exchanges the call token with `auth.anonymLogin`, starts the call in the *bound* group with `vchat.startConversation`, optionally joins it, and reads `vchat.getConversationParams` for ICE/TURN. No throw-away private group and no anonymous MAX account are created. `MaxPool` shares one login/call generation across workers, and each worker still opens its own TURN allocation. The TURN username timestamp bounds the cached generation's lifetime.
+
+LaLune wires MAX into every platform it ships a ToTS core for: desktop and OpenWrt read `.la-lune/max-binding.json` and inject `provider_data.max`, Android reads the same file from its app directory, and the Android WebView / iOS WKWebView return the identical JSON. `swg-panel` gained `TOTS_MAX=1`, which enables the `max` provider for `POST /api/tots/configs/create` with an operator-supplied `max_binding`.
+
+Verification in this environment: `cargo clippy --workspace --all-targets -- -D warnings` is clean, `cargo test --workspace` passes (core 90, client 37, server 35), and the release client builds. A live MAX login and a 50-worker throughput run still have to be executed on the operator's machine; the local sandbox cannot open a graphical session for the user to type credentials.
+
 ## OpenWrt build target (2026-11-21)
 
 Added a dedicated `tots-openwrt` workspace crate. It is a thin OpenWrt binary

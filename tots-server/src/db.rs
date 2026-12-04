@@ -135,7 +135,9 @@ impl Db {
         task::spawn_blocking(move || -> Result<bool> {
             let c = Self::conn(&p)?;
             Ok(c.execute(
-                "UPDATE configs SET revoked=1 WHERE device_id=?1",
+                "UPDATE configs
+                 SET revoked=1, provider_data=json_remove(provider_data, '$.wb-chat.server_session')
+                 WHERE device_id=?1",
                 [id.to_string()],
             )? > 0)
         })

@@ -144,12 +144,23 @@ async fn session_file(account: &str) -> Result<String> {
         .await
         .map_err(|_| Error::Config("could not read local WB Chat session file".into()))?;
     let session = wb_chat::session_base64(&file).map_err(wb_error)?;
-    if account_id(&session).map_err(wb_error)? != account {
+    validate_session_account(&session, account)?;
+    Ok(session)
+}
+
+fn validate_session_account(session: &str, account: &str) -> Result<()> {
+    if account_id(session).map_err(wb_error)? != account {
         return Err(Error::Config(
             "WB Chat session is for a different account".into(),
         ));
     }
-    Ok(session)
+    Ok(())
+}
+
+pub const SERVER_SESSION_KEY: &str = "server_session";
+
+pub fn validate_server_session(data: &Value, session: &str) -> Result<()> {
+    validate_session_account(session, &accounts(data)?.server_user_id)
 }
 
 fn wb_error(error: wb_chat::Error) -> Error {
@@ -1086,7 +1097,13 @@ pub async fn connect_server(data: &Value, device_id: Uuid) -> Result<Arc<dyn Dat
     // Fail fast only on a locally invalid session; the network side is retried
     // in the background so a provider hiccup at boot cannot leave the device
     // without a bridge forever.
-    let _ = session_file(&accounts.server_user_id).await?;
+    let server_session = data.get(SERVER_SESSION_KEY).and_then(Value::as_str);
+    if let Some(session) = server_session {
+        validate_session_account(session, &accounts.server_user_id)?;
+    } else {
+        session_file(&accounts.server_user_id).await?;
+    }
+    let server_session = server_session.map(str::to_owned);
     let (path, endpoint) = native_channel::pair("wb-chat-p2p");
     native_channel::remember_url(&endpoint.route_ips, "https://chat.wb.ru").await;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -1146,6 +1163,7 @@ pub async fn connect_server(data: &Value, device_id: Uuid) -> Result<Arc<dyn Dat
             }
             if let Err(error) = serve_calls(
                 &accounts,
+                server_session.as_deref(),
                 max_lanes,
                 &lanes,
                 &inbound_tx,
@@ -1171,15 +1189,22 @@ pub async fn connect_server(data: &Value, device_id: Uuid) -> Result<Arc<dyn Dat
 /// until the call or the bridge ends.
 async fn serve_calls(
     accounts: &Accounts,
+    server_session: Option<&str>,
     max_lanes: usize,
     lanes: &Arc<parking_lot::Mutex<Vec<mpsc::Sender<Vec<u8>>>>>,
     inbound: &mpsc::Sender<Vec<u8>>,
     route_ips: &Arc<RwLock<BTreeSet<Ipv4Addr>>>,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<()> {
-    let session = session_file(&accounts.server_user_id).await?;
+    let local_session;
+    let session = if let Some(session) = server_session {
+        session
+    } else {
+        local_session = session_file(&accounts.server_user_id).await?;
+        &local_session
+    };
     let client = Client::new().map_err(wb_error)?;
-    let signal = open_signal(&session, &accounts.server_user_id).await?;
+    let signal = open_signal(session, &accounts.server_user_id).await?;
     let (signaling, mut signal_task) = Signaling::start(signal);
     let mut events = signaling.events();
     let mut ctx: Option<CallContext> = None;
@@ -1221,7 +1246,7 @@ async fn serve_calls(
             let Some(incoming) = event.call_state() else {
                 continue;
             };
-            let call = match client.accept_call(&session, &incoming, None).await {
+            let call = match client.accept_call(session, &incoming, None).await {
                 Ok(call) => call,
                 Err(error) => {
                     tracing::warn!(%error, "WB Chat call acceptance failed");
@@ -1332,7 +1357,7 @@ async fn serve_calls(
     lane_tasks.shutdown().await;
     signal_task.abort();
     if let Some(state) = state {
-        let _ = client.end_call(&session, &state).await;
+        let _ = client.end_call(session, &state).await;
     }
     result
 }

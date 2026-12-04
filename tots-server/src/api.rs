@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 use tots_core::config::{ConnectionConfig, ProviderName};
+use tots_core::providers::wb_chat;
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -25,6 +26,7 @@ pub struct CreateRequest {
     pub provider: String,
     /// Connection settings keyed by provider name.
     pub provider_data: Value,
+    pub wb_chat_server_session: Option<String>,
     pub password: String,
     pub device_id: Uuid,
     #[serde(default = "days")]
@@ -76,6 +78,15 @@ async fn create(
         return Err((StatusCode::BAD_REQUEST, "password too short".into()));
     }
     let mut provider_data = normalize_provider_data(provider, req.provider_data).map_err(bad)?;
+    if let Some(session) = req.wb_chat_server_session {
+        if s.args.admin_token.as_deref().is_none_or(str::is_empty) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "setting a WB Chat session requires an admin token".into(),
+            ));
+        }
+        attach_wb_chat_session(&mut provider_data, session).map_err(bad)?;
+    }
 
     // A separate publisher per worker avoids room-wide quadratic media fanout.
     let mut bridges = if let Some(jazz) = provider_data.get_mut("jazz") {
@@ -142,7 +153,7 @@ async fn create(
         password: req.password.clone(),
         device_id: req.device_id,
         provider,
-        provider_data: provider_data.clone(),
+        provider_data: client_provider_data(&provider_data),
         mtu: 1200,
     };
     let uri = match cfg.encode_uri() {
@@ -845,10 +856,43 @@ fn normalize_provider_data(primary: ProviderName, value: Value) -> Result<Value,
     if let Some(data) = value.get("telemost") {
         tots_core::providers::telemost::configured_room(data).map_err(|error| error.to_string())?;
     }
+    if let Some(data) = value.get("max") {
+        // The account session and the bound group come from `--max_connect`.
+        tots_core::providers::max::group_id(data).map_err(|error| error.to_string())?;
+        if data
+            .get("access_token")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .is_empty()
+        {
+            return Err("provider_data.max.access_token is required".into());
+        }
+    }
     if let Some(data) = value.get("wb-chat") {
-        tots_core::providers::wb_chat::accounts(data).map_err(|error| error.to_string())?;
+        if data.get(wb_chat::SERVER_SESSION_KEY).is_some() {
+            return Err("use wb_chat_server_session to set the server session".into());
+        }
+        wb_chat::accounts(data).map_err(|error| error.to_string())?;
     }
     Ok(value)
+}
+
+fn attach_wb_chat_session(provider_data: &mut Value, session: String) -> Result<(), String> {
+    let wb = provider_data
+        .get_mut("wb-chat")
+        .ok_or("wb_chat_server_session requires WB Chat provider data")?;
+    wb_chat::validate_server_session(wb, &session).map_err(|error| error.to_string())?;
+    wb[wb_chat::SERVER_SESSION_KEY] = Value::String(session);
+    Ok(())
+}
+
+fn client_provider_data(provider_data: &Value) -> Value {
+    let mut public = provider_data.clone();
+    if let Some(wb) = public.get_mut("wb-chat").and_then(Value::as_object_mut) {
+        wb.remove(wb_chat::SERVER_SESSION_KEY);
+    }
+    public
 }
 
 fn provider_entry(primary: ProviderName, data: &Value, provider: ProviderName) -> Option<&Value> {
@@ -882,6 +926,23 @@ mod tests {
 
     const OLD_LINK: &str = "https://salutejazz.ru/calls/old-room?psw=test";
     const NEW_LINK: &str = "https://salutejazz.ru/calls/new-room?psw=test";
+
+    #[test]
+    fn wb_chat_server_session_is_private_and_bound_to_server_account() {
+        let session = "eyJ2ZXJzaW9uIjoxLCJ1c2VyX2lkIjoic2VydmVyIiwiYWNjZXNzX3Rva2VuIjoidW5pdC10ZXN0In0=";
+        let mut data = normalize_provider_data(
+            ProviderName::WbChat,
+            json!({"client_user_id":"client", "server_user_id":"different"}),
+        )
+        .unwrap();
+        assert!(attach_wb_chat_session(&mut data, session.into()).is_err());
+        data["wb-chat"]["server_user_id"] = json!("server");
+        let public_data = data.clone();
+        attach_wb_chat_session(&mut data, session.into()).unwrap();
+        assert_eq!(data["wb-chat"][wb_chat::SERVER_SESSION_KEY], session);
+        assert_eq!(client_provider_data(&data), public_data);
+        assert!(normalize_provider_data(ProviderName::WbChat, data).is_err());
+    }
 
     struct Fixture {
         state: Arc<ApiState>,
@@ -1217,17 +1278,32 @@ mod tests {
     fn max_provider_data_is_normalized_without_rewriting_the_token() {
         let direct = normalize_provider_data(
             ProviderName::Max,
-            json!({"access_token":"max-secret"}),
+            json!({"access_token":"max-secret","group_id":"-80425095163241"}),
         )
         .unwrap();
         assert_eq!(direct["max"]["access_token"], "max-secret");
+        assert_eq!(direct["max"]["group_id"], "-80425095163241");
 
         let keyed = normalize_provider_data(
             ProviderName::Max,
-            json!({"max":{"access_token":"max-secret"}}),
+            json!({"max":{"access_token":"max-secret","group_id":"-80425095163241"}}),
         )
         .unwrap();
         assert_eq!(keyed, direct);
+    }
+
+    #[test]
+    fn max_provider_data_requires_a_bound_group() {
+        assert!(normalize_provider_data(
+            ProviderName::Max,
+            json!({"access_token":"max-secret"}),
+        )
+        .is_err());
+        assert!(normalize_provider_data(
+            ProviderName::Max,
+            json!({"access_token":"max-secret","group_id":"80425095163241"}),
+        )
+        .is_err());
     }
 
     #[tokio::test]
@@ -1300,6 +1376,7 @@ mod tests {
             Json(CreateRequest {
                 provider: "vk".into(),
                 provider_data: json!({"vk_call_links":["test"]}),
+                wb_chat_server_session: None,
                 password: "new-password".into(),
                 device_id: id,
                 valid_days: 30,

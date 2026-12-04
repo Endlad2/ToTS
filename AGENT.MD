@@ -107,6 +107,7 @@ The desktop and Android clients accept a server-issued URI with `--config tots:/
 | `tots-core/src/session.rs` | Per-worker packet engine, ACK-range tracking and replay/delivery deduplication |
 | `tots-core/src/transport/` | Datagram paths, tuned UDP sockets, STUN/TURN, RTP envelope and probes |
 | `tots-client/src/main.rs`, `tun_io.rs`, `workers.rs`, `routes.rs` | Desktop client lifecycle, TUN, worker pool/failover and Windows routing |
+| `tots-client/src/max_connect.rs` | `--max_connect`: opens MAX in Chrome/Chromium/Edge over the DevTools protocol with a persistent profile, returns the bound group + account session JSON and saves it for reuse |
 | `Providers/egress.rs`, `Providers/ws.rs` | Shared physical-egress policy (device/address pinning, underlay detection) and the WebSocket handshake over a pinned socket; included by `tots-core` and `jazz-session` |
 | `Providers/jazz-session/src/icemux.rs` | Pinned ICE `UDPMux` plus candidate interface/address filters for Jazz media |
 | `tots-android/src/main.rs`, `tun_io.rs`, `workers.rs`, `bootstrap.rs` | Android executable lifecycle, inherited `VpnService` TUN fd and the mirrored worker/provider pool |
@@ -123,8 +124,9 @@ Keep public structs serde-compatible unless the config protocol version changes.
 - `Providers/ya_docs.rs`: direct Yandex Docs Socket.IO/WebSocket carrier, cookie jar, redirect handling, in-process `showcaptchafast` PoW, cursor datagrams, per-worker URL selection.
 - `Providers/mail_docs.rs`: direct Mail.ru public Docs metadata + Socket.IO/WebSocket carrier and cursor datagrams; accepts bare/full public links.
 - `Providers/cups.rs`: direct Cups.online room authorization + Centrifugo RPC carrier. `tots-server` provisions independent room IDs for worker pools.
+- `Providers/max.rs`: MAX calls transport. The account session and the group come from `tots-client --max_connect` (browser/WebView), never from an anonymous MAX account; the provider logs in over the MAX web WebSocket (opcode 6/19/158), exchanges the call token at `calls.okcdn.ru` and reads ICE/TURN for the bound group. `MaxPool` shares one login/call generation across workers. Do not reintroduce the Komet Android-protocol client: it is a different, easily banned login path.
 - `Providers/native_channel.rs`: shared bounded channel-backed `DatagramPath` used by native WebSocket/Centrifugo carriers.
 - `tots-server/src/api.rs`: owns provisioning/restoration/cleanup of server-side native bridges. A provider present as fallback is still provisioned because any worker can migrate to it.
 - `tots-client/src/workers.rs`: maps `--workers_percent` to preferred providers and selects worker-specific room/URL data; fallback remains per worker.
 
-Provider data is keyed by canonical names `vk`, `jazz`, `ya-docs`, `mail-docs`, `cups`. Do not introduce OpenFlux CLI flags, subprocesses, SOCKS proxies, or GPL source into the Apache-2.0 workspace. Protocol behavior may be reimplemented clean-room from public/network behavior, but code must remain independent.
+Provider data is keyed by canonical names `vk`, `jazz`, `ya-docs`, `mail-docs`, `cups`, `max`. Do not introduce OpenFlux CLI flags, subprocesses, SOCKS proxies, or GPL source into the Apache-2.0 workspace. Protocol behavior may be reimplemented clean-room from public/network behavior, but code must remain independent.

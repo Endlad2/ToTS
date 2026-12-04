@@ -258,6 +258,11 @@ fn validate_provider(provider: ProviderName, data: &Value) -> Result<()> {
                     "provider_data.max.access_token is required".into(),
                 ));
             }
+            // The call must run inside the group the user bound, so the address
+            // is part of the configuration instead of something a provider
+            // creates on the fly.
+            crate::providers::max::group_id(data)
+                .map_err(|_| Error::Config("provider_data.max.group_id is required".into()))?;
         }
         ProviderName::Telemost => {
             crate::providers::telemost::configured_room(data)?;
@@ -345,13 +350,18 @@ mod tests {
         assert!(c.provider_data_for(ProviderName::Vk).is_some());
     }
     #[test]
-    fn max_provider_requires_access_token() {
+    fn max_provider_requires_a_bound_account_and_group() {
         let mut config = base(serde_json::json!({
-            "max": {"access_token": "test-access-token"}
+            "max": {"access_token": "test-access-token", "group_id": "-80425095163241"}
         }));
         config.provider = ProviderName::Max;
         assert!(config.validate().is_ok());
 
+        config.provider_data = serde_json::json!({"max": {"access_token": "test-access-token"}});
+        assert!(config.validate().is_err());
+        config.provider_data =
+            serde_json::json!({"max": {"access_token": "test-access-token", "group_id": "80425095163241"}});
+        assert!(config.validate().is_err());
         config.provider_data = serde_json::json!({"max": {}});
         assert!(config.validate().is_err());
         assert_eq!(ProviderName::parse("MAX").unwrap(), ProviderName::Max);

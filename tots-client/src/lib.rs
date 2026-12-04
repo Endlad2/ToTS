@@ -1,4 +1,5 @@
 mod bootstrap;
+mod max_connect;
 mod routes;
 mod tun_io;
 mod workers;
@@ -18,6 +19,9 @@ use workers::WorkerManager;
 #[derive(Parser, Debug)]
 #[command(name = "tots-client", version, about = "ToTS desktop/Android client")]
 struct Args {
+    /// Open MAX Web in a persistent browser and print the selected group URL.
+    #[arg(long = "max_connect", visible_alias = "max-connect")]
+    max_connect: bool,
     /// Server-issued tots:// URI.
     #[arg(long, conflicts_with = "config_file")]
     config: Option<String>,
@@ -224,13 +228,16 @@ async fn wait_for_shutdown() -> Result<()> {
 }
 
 pub async fn run() -> Result<()> {
+    let args = Args::parse();
+    if args.max_connect {
+        return max_connect::run().await;
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::from_default_env()
                 .add_directive("tots_client=info".parse()?),
         )
         .init();
-    let args = Args::parse();
     let cfg = config_from_args(&args)?;
     cfg.validate()?;
     configure_egress(&args, &cfg);

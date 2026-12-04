@@ -56,7 +56,7 @@ pub fn make_provider(name: &ProviderName) -> Result<Box<dyn Provider>> {
         ProviderName::YaDocs => Ok(Box::new(ya_docs::YaDocsProvider)),
         ProviderName::MailDocs => Ok(Box::new(mail_docs::MailDocsProvider)),
         ProviderName::Cups => Ok(Box::new(cups::CupsProvider)),
-        ProviderName::Max => Ok(Box::new(max::MaxProvider::default())),
+        ProviderName::Max => Ok(Box::new(max::MaxProvider)),
         ProviderName::Telemost => Ok(Box::new(telemost::TelemostProvider)),
         ProviderName::WbChat => Ok(Box::new(wb_chat::WbChatProvider)),
         ProviderName::Unknown => Err(Error::Provider("unknown provider".into())),

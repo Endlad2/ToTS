@@ -878,6 +878,10 @@ async fn connect_path(
     let provider = make_provider(&provider_name)?;
     let bootstrap = if provider_name == ProviderName::Vk {
         bootstraps.acquire(provider.as_ref(), &data).await?
+    } else if provider_name == ProviderName::Max {
+        // One MAX login/call generation backs many independent TURN
+        // allocations; logging in per worker would hammer the bound account.
+        bootstraps.max.acquire(&data).await?
     } else {
         provider.bootstrap(&data).await?
     };
