@@ -55,6 +55,23 @@ LaLune wires MAX into every platform it ships a ToTS core for: desktop and OpenW
 
 Verification in this environment: `cargo clippy --workspace --all-targets -- -D warnings` is clean, `cargo test --workspace` passes (core 90, client 37, server 35), and the release client builds. A live MAX login and a 50-worker throughput run still have to be executed on the operator's machine; the local sandbox cannot open a graphical session for the user to type credentials.
 
+## MAX call driven by the logged-in page (2026-12-04, follow-up)
+
+MAX closes a second application socket for the same device, so the provider cannot open its own WebSocket next to the page the user logged in with. The transport now keeps a real MAX page open and asks it:
+
+* desktop: a hidden `--headless=new` Chrome/Chromium/Edge with the persistent profile, controlled over the DevTools protocol;
+* phones: a hidden zero-size WebView (Android) or WKWebView (iOS) hosted by the app.
+
+A small bridge is registered with `Page.addScriptToEvaluateOnNewDocument` (before the MAX bundle runs) and wraps `WebSocket`. It keeps the application socket, decodes the binary frames (10-byte header + MessagePack, LZ4 block when the header flag is set) and exposes `window.__totsMax.request(opcode, payload)`. The TURN script then runs entirely inside that page: opcode 158 for the call token, `auth.anonymLogin`, `vchat.startConversation` in the bound group, best-effort `vchat.joinConversation`, and `vchat.getConversationParams` for the ICE/TURN assignment. The Calls API therefore sees the page's own origin, cookies and fingerprint.
+
+Everything happens on one DevTools session: script registrations belong to that session, and disconnecting between "install the bridge" and "ask the page" silently dropped it. The browser is reused through `DevToolsActivePort` (started with `--remote-debugging-port=0`) so a restart attaches instead of fighting the profile lock, and it is kept alive between TURN refreshes.
+
+`--max_connect` re-checks the page address every two seconds and stores the binding in `.la-lune/max-binding.json` (0600); the next run reopens the bound group with the same session.
+
+Phones publish the assignment as `max-turn.json`; the core reads it through `TOTS_MAX_TURN_FILE`, so the Android host does not need a browser inside the core process and the Android WebView stays open but invisible while the tunnel runs.
+
+Measured on the operator's VPS (31.77.148.203) with a real MAX account and the bound group: `--probe-only --n 50` reported **50/50 healthy MAX workers**, both from the operator's machine and from the VPS itself, and `POST /v1/configs` accepted the MAX provider data. A full-throughput run through the tunnel was not completed in this session (the benchmark needs a second host to avoid the client/server loopback on the same box), so no Mbit/s figure is claimed here.
+
 ## OpenWrt build target (2026-11-21)
 
 Added a dedicated `tots-openwrt` workspace crate. It is a thin OpenWrt binary

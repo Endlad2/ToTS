@@ -40,6 +40,8 @@ pub mod jazz;
 pub mod mail_docs;
 #[path = "../../../Providers/max.rs"]
 pub mod max;
+#[path = "../../../Providers/max_browser.rs"]
+pub mod max_browser;
 #[path = "../../../Providers/telemost.rs"]
 pub mod telemost;
 #[path = "../../../Providers/vk.rs"]

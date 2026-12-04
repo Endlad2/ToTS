@@ -66,7 +66,7 @@ Native document/room providers use the same worker/fallback machinery:
 
 `cups` accepts `{"worker_count": N}` in the server API. The server provisions `N` independent Cups.online rooms, stores them in `worker_rooms`, and starts one native bridge per room. As with Jazz, if Cups is available as a fallback, provision `worker_count >= --n` so any failed slot can move to a non-conflicting room. Existing `room_id`/`worker_rooms` can also be reused on server restart.
 
-`max` accepts `{"access_token": "...", "group_id": "-80425095163241"}` and optionally `device_id` and `user_agent`. The account and the group come from `tots-client --max_connect`, which logs the user into MAX Web and records the group the tunnel will call from. Each worker joins that group's call with the account's own session, then uses the call's ICE/TURN assignment; no throw-away private group and no anonymous MAX account are created. MAX is a client-side provider, not a server-native bridge. One login/call generation is shared by all workers (each worker still opens its own TURN allocation), so a 50-worker start does not issue 50 logins against one account.
+`max` accepts `{"access_token": "...", "group_id": "-80425095163241"}` and optionally `device_id` and `user_agent`. The account and the group come from `tots-client --max_connect`, which logs the user into MAX Web and records the group the tunnel will call from. MAX allows one application socket per device, so the call is not driven by a second connection from this process: a hidden Chrome (desktop) or the app's hidden WebView (phones) keeps the logged-in MAX page open, and the provider asks that page for the call token and the ICE/TURN assignment. No throw-away private group and no anonymous MAX account are created. MAX is a client-side provider, not a server-native bridge. The phone app writes the same assignment to `max-turn.json` and the core reads it through `TOTS_MAX_TURN_FILE`, so no browser is needed on a phone.
 
 If `TOTS_ADMIN_TOKEN` is configured, include its bearer authorization header. Store the returned `tots://` URI privately; it contains credentials. The MAX `access_token` is part of `provider_data` and is stored in the server config database so clients can restore the provider after restart; protect the DB and treat the URI as a bearer secret. The database preserves the invite; server restart rejoins active rooms. Revoke, expiry and provider replacement close the old room bridge. Revoke a device with `DELETE /v1/configs/{device_id}`. The server bridges Jazz/Yandex Docs/Mail.ru Docs/Cups packets into its existing authenticated UDP/TUN dataplane.
 
@@ -84,11 +84,19 @@ opened the group:
 {"group_url":"https://web.max.ru/-80425095163241","group_id":"-80425095163241","access_token":"...","device_id":"...","user_agent":{...}}
 ```
 
-Only the address `https://web.max.ru/-<digits>` is accepted, so a group must be
-opened from the chat list. The browser is driven over the DevTools protocol:
-no Python, .NET or Playwright installation is needed, and the profile keeps the
-login for the next binding. On Android and iOS the LaLune app performs the same
-step inside its own WebView and returns the same JSON.
+Only the address `https://web.max.ru/-<digits>` is accepted, and the page is
+checked every two seconds, so opening the group is all the user has to do. The
+browser is driven over the DevTools protocol: no Python, .NET or Playwright
+installation is needed, and the profile keeps the login. The result is saved to
+`.la-lune/max-binding.json` (0600) and reused — the next run reopens the bound
+group instead of asking for the account again. On Android and iOS the LaLune
+app performs the same step inside its own WebView and returns the same JSON.
+
+While a tunnel runs, the same page is what supplies TURN. The browser is
+started headless (desktop) or as a hidden zero-size WebView (phones); the app
+must not be logged out of MAX, because the call belongs to that session. A
+phone host publishes the assignment as `max-turn.json` and points
+`TOTS_MAX_TURN_FILE` at it.
 
 ## Windows client
 

@@ -33,7 +33,9 @@ use tokio_tungstenite::{
 
 const MAX_URL: &str = "https://web.max.ru/";
 const BINDING_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-const POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// The page address is re-checked every two seconds, which is what the user
+/// sees as "open the group and it binds".
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Same shape LaLune persists and injects into `provider_data.max`.
 #[derive(Debug)]
@@ -151,7 +153,6 @@ pub async fn run() -> Result<()> {
     let browser = Browser::locate()?;
     let binding_path = binding_path()?;
     let previous = Binding::load(&binding_path);
-    let port = free_port().await?;
     match &previous {
         Some(binding) => eprintln!(
             "Прошлая привязка {} сохранена: вход в MAX уже выполнен. \
@@ -167,11 +168,15 @@ pub async fn run() -> Result<()> {
         .as_ref()
         .map(|binding| binding.group_url.as_str())
         .unwrap_or(MAX_URL);
-    let mut child = browser.launch(&profile, port, start_url)?;
-    let result = wait_for_binding(&mut child, port).await;
+    // A leftover DevToolsActivePort would point at a browser that already exited.
+    let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
+    let mut child = browser.launch(&profile, start_url)?;
+    let result = wait_for_binding(&mut child, &profile).await;
     // Closing through DevTools lets the browser flush the persistent profile,
     // so the login survives the next `--max_connect` run.
-    close_browser(port).await;
+    if let Some(port) = published_port(&profile).await {
+        close_browser(port).await;
+    }
     match timeout(Duration::from_secs(10), child.wait()).await {
         Ok(Ok(_)) => {}
         _ => {
@@ -244,10 +249,13 @@ impl Browser {
         )
     }
 
-    fn launch(&self, profile: &Path, port: u16, start_url: &str) -> Result<Child> {
+    fn launch(&self, profile: &Path, start_url: &str) -> Result<Child> {
         let mut command = Command::new(&self.path);
         command
-            .arg(format!("--remote-debugging-port={port}"))
+            // Port 0 makes Chrome publish the real port in DevToolsActivePort, so
+            // a second run can attach to an already-open window that uses this
+            // profile instead of failing on the profile lock.
+            .arg("--remote-debugging-port=0")
             .arg(format!("--user-data-dir={}", profile.display()))
             .arg("--no-first-run")
             .arg("--no-default-browser-check")
@@ -306,11 +314,15 @@ fn candidates() -> Vec<PathBuf> {
     paths
 }
 
-async fn free_port() -> Result<u16> {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .context("reserve a local port for the MAX browser")?;
-    Ok(listener.local_addr()?.port())
+/// Port Chrome published for the profile it is running.
+///
+/// Chrome writes `DevToolsActivePort` into the user-data directory when it
+/// starts with `--remote-debugging-port=0`. Reusing it means a second
+/// `--max_connect` attaches to the window that already has the login instead of
+/// fighting the profile lock.
+async fn published_port(profile: &Path) -> Option<u16> {
+    let raw = tokio::fs::read_to_string(profile.join("DevToolsActivePort")).await.ok()?;
+    raw.lines().next()?.trim().parse().ok()
 }
 
 struct PageTarget {
@@ -318,28 +330,69 @@ struct PageTarget {
     url: String,
 }
 
-async fn wait_for_binding(child: &mut Child, port: u16) -> Result<Binding> {
+async fn wait_for_binding(child: &mut Child, profile: &Path) -> Result<Binding> {
     let deadline = Instant::now() + BINDING_TIMEOUT;
+    let mut port: Option<u16> = None;
+    let mut stale_port = false;
+    let mut exited_at: Option<Instant> = None;
     let mut page: Option<PageTarget> = None;
     let mut announced = false;
+    let mut reported = false;
     let mut last_error: Option<String> = None;
     loop {
         if Instant::now() > deadline {
             bail!("MAX group selection timed out");
         }
         if child.try_wait()?.is_some() {
-            bail!("MAX browser window was closed before a group was selected");
+            // Chrome forwards to an already-running instance and exits. Keep
+            // waiting as long as that instance publishes a usable port.
+            exited_at.get_or_insert_with(Instant::now);
         }
+        if port.is_none() {
+            port = match published_port(profile).await {
+                Some(port) if list_targets(port).await.is_ok() => Some(port),
+                _ => None,
+            };
+            if port.is_none()
+                && exited_at.is_some_and(|at| at.elapsed() > Duration::from_secs(20))
+            {
+                bail!(
+                    "MAX browser did not expose its debugging port. Close every Chrome window \
+                     that uses the MAX profile and run the binding again."
+                );
+            }
+        }
+        if stale_port {
+            stale_port = false;
+            port = None;
+            sleep(POLL_INTERVAL).await;
+            continue;
+        }
+        let Some(port) = port else {
+            sleep(POLL_INTERVAL).await;
+            continue;
+        };
         if page.is_none() {
             page = match list_targets(port).await {
                 Ok(targets) => targets.into_iter().find(|target| {
                     target.url.starts_with("https://web.max.ru") || target.url == "about:blank"
                 }),
-                Err(_) => None,
+                Err(error) => {
+                    let reason = format!("target list: {error:#}");
+                    if last_error.as_deref() != Some(reason.as_str()) {
+                        eprintln!("MAX: {reason}");
+                        last_error = Some(reason);
+                    }
+                    None
+                }
             };
+            // The port can disappear when Chrome restarts; look it up again.
+            if page.is_none() && published_port(profile).await.is_none() {
+                stale_port = true;
+            }
         }
         if let Some(target) = &page {
-            match probe(&target.websocket, &mut announced).await {
+            match probe(&target.websocket, &mut announced, &mut reported).await {
                 Ok(Some(binding)) => return Ok(binding),
                 Ok(None) => {}
                 Err(error) => {
@@ -348,6 +401,9 @@ async fn wait_for_binding(child: &mut Child, port: u16) -> Result<Binding> {
                         eprintln!("MAX: {reason}");
                         last_error = Some(reason);
                     }
+                    // A closed DevTools socket means this target is gone; a
+                    // freshly started browser publishes a different one.
+                    page = None;
                 }
             }
         }
@@ -355,7 +411,7 @@ async fn wait_for_binding(child: &mut Child, port: u16) -> Result<Binding> {
     }
 }
 
-async fn probe(websocket: &str, announced: &mut bool) -> Result<Option<Binding>> {
+async fn probe(websocket: &str, announced: &mut bool, report: &mut bool) -> Result<Option<Binding>> {
     let request = websocket.into_client_request()?;
     let (mut socket, _) = timeout(Duration::from_secs(5), connect_async(request))
         .await
@@ -389,6 +445,9 @@ async fn probe(websocket: &str, announced: &mut bool) -> Result<Option<Binding>>
             .cloned()
             .unwrap_or(Value::Null);
         if value.is_null() {
+            if std::env::var_os("TOTS_MAX_DEBUG").is_some() {
+                eprintln!("MAX debug: {}", reply.to_string().chars().take(400).collect::<String>());
+            }
             return Ok(None);
         }
         let url = value.get("url").and_then(Value::as_str).unwrap_or_default();
@@ -402,12 +461,18 @@ async fn probe(websocket: &str, announced: &mut bool) -> Result<Option<Binding>>
             return Ok(None);
         };
         if token.is_empty() {
-            eprintln!("MAX ещё не сохранил сессию аккаунта, ждём.");
+            if !*report {
+                *report = true;
+                eprintln!("Группа открыта, но MAX ещё не сохранил сессию аккаунта — ждём.");
+            }
             return Ok(None);
         }
         let device = value.get("device").and_then(Value::as_str).unwrap_or_default();
         if device.is_empty() {
-            eprintln!("MAX не отдал идентификатор устройства, ждём.");
+            if !*report {
+                *report = true;
+                eprintln!("MAX не отдал идентификатор устройства — ждём.");
+            }
             return Ok(None);
         }
         let user_agent = json!({
@@ -477,6 +542,10 @@ async fn close_browser(port: u16) {
 }
 
 /// Minimal HTTP/1.1 GET for the browser's loopback DevTools endpoint.
+///
+/// The response is read by `Content-Length`/chunked framing instead of waiting
+/// for EOF: Chrome keeps the connection alive, so reading to end would time out
+/// on an otherwise healthy endpoint.
 async fn http_get(port: u16, path: &str) -> Result<String> {
     let mut stream = timeout(
         Duration::from_secs(2),
@@ -485,21 +554,150 @@ async fn http_get(port: u16, path: &str) -> Result<String> {
     .await
     .context("MAX browser DevTools endpoint did not appear")??;
     let request = format!(
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).await?;
-    let mut response = Vec::new();
-    timeout(Duration::from_secs(3), stream.read_to_end(&mut response))
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut buffer = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        if let Some(index) = find(&buffer, b"\r\n\r\n") {
+            break index + 4;
+        }
+        if Instant::now() > deadline {
+            bail!("DevTools response headers timed out");
+        }
+        let read = timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            stream.read(&mut chunk),
+        )
         .await
-        .context("MAX browser DevTools request timed out")??;
-    let text = String::from_utf8_lossy(&response);
-    let (head, body) = text
-        .split_once("\r\n\r\n")
-        .context("malformed DevTools response")?;
+        .context("DevTools response headers timed out")??;
+        if read == 0 {
+            bail!("DevTools closed the connection before sending headers");
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if buffer.len() > 1 << 20 {
+            bail!("DevTools response headers are too large");
+        }
+    };
+
+    let head = String::from_utf8_lossy(&buffer[..header_end]).to_string();
     if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
         bail!("DevTools endpoint returned an error");
     }
-    Ok(body.to_owned())
+    let content_length = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    });
+    let chunked = head.lines().any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.eq_ignore_ascii_case("transfer-encoding")
+                && value.to_ascii_lowercase().contains("chunked")
+        })
+    });
+
+    let mut body = buffer[header_end..].to_vec();
+    if let Some(length) = content_length {
+        if length > 1 << 20 {
+            bail!("DevTools response is too large");
+        }
+        while body.len() < length {
+            if Instant::now() > deadline {
+                bail!("DevTools response body timed out");
+            }
+            let read = timeout(
+                deadline.saturating_duration_since(Instant::now()),
+                stream.read(&mut chunk),
+            )
+            .await
+            .context("DevTools response body timed out")??;
+            if read == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..read]);
+        }
+        body.truncate(length);
+        return Ok(String::from_utf8_lossy(&body).to_string());
+    }
+    if chunked {
+        let mut out = Vec::new();
+        loop {
+            if Instant::now() > deadline {
+                bail!("DevTools chunked response timed out");
+            }
+            let Some(index) = find(&body, b"\r\n") else {
+                let read = timeout(
+                    deadline.saturating_duration_since(Instant::now()),
+                    stream.read(&mut chunk),
+                )
+                .await
+                .context("DevTools chunked response timed out")??;
+                if read == 0 {
+                    break;
+                }
+                body.extend_from_slice(&chunk[..read]);
+                continue;
+            };
+            let line = String::from_utf8_lossy(&body[..index]).to_string();
+            let size = usize::from_str_radix(line.trim().split(';').next().unwrap_or(""), 16)
+                .unwrap_or(0);
+            let start = index + 2;
+            if size == 0 {
+                break;
+            }
+            while body.len() < start + size + 2 {
+                let read = timeout(
+                    deadline.saturating_duration_since(Instant::now()),
+                    stream.read(&mut chunk),
+                )
+                .await
+                .context("DevTools chunked response timed out")??;
+                if read == 0 {
+                    break;
+                }
+                body.extend_from_slice(&chunk[..read]);
+            }
+            if body.len() < start + size {
+                break;
+            }
+            out.extend_from_slice(&body[start..start + size]);
+            body.drain(..(start + size + 2).min(body.len()));
+            if out.len() > 1 << 20 {
+                bail!("DevTools response is too large");
+            }
+        }
+        return Ok(String::from_utf8_lossy(&out).to_string());
+    }
+    // No framing information: fall back to reading until the peer closes.
+    loop {
+        if Instant::now() > deadline {
+            break;
+        }
+        let read = timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            stream.read(&mut chunk),
+        )
+        .await
+        .context("DevTools response timed out")??;
+        if read == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..read]);
+        if body.len() > 1 << 20 {
+            bail!("DevTools response is too large");
+        }
+    }
+    Ok(String::from_utf8_lossy(&body).to_string())
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 #[cfg(test)]
