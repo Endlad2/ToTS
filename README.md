@@ -31,7 +31,7 @@ The request contains `provider` (the preferred provider), `provider_data`, a pas
   "provider_data": {
     "vk": {"vk_call_links": ["https://vk.ru/call/join/..."]},
     "jazz": {},
-    "max": {"access_token": "<MAX access_token>"}
+    "max": {}
   }
 }
 ```
@@ -68,7 +68,7 @@ Native document/room providers use the same worker/fallback machinery:
 
 `max` is announced by the server as a relay and nothing else: a server config carries `"max": {}` and the group is supplied by the client. The group comes from the binding the «Привязать» button writes (`tots-client --max_connect` on desktop, the WebView on phones); LaLune passes it as `provider_data.max.group_id` when it starts the core. There is deliberately no account in the config: the MAX session lives in the browser profile (desktop) or the app's WebView (phones), and this provider drives that already logged-in page. MAX allows one application socket per device, so a second connection from this process would be closed; the page supplies the call token and the ICE/TURN assignment instead. No throw-away private group and no anonymous MAX account are created, and nothing secret is written to a config or sent to the server. MAX is a client-side provider, not a server-native bridge. The phone app publishes the assignment as `max-turn.json` and the core reads it through `TOTS_MAX_TURN_FILE`.
 
-If `TOTS_ADMIN_TOKEN` is configured, include its bearer authorization header. Store the returned `tots://` URI privately; it contains credentials. The MAX `access_token` is part of `provider_data` and is stored in the server config database so clients can restore the provider after restart; protect the DB and treat the URI as a bearer secret. The database preserves the invite; server restart rejoins active rooms. Revoke, expiry and provider replacement close the old room bridge. Revoke a device with `DELETE /v1/configs/{device_id}`. The server bridges Jazz/Yandex Docs/Mail.ru Docs/Cups packets into its existing authenticated UDP/TUN dataplane.
+If `TOTS_ADMIN_TOKEN` is configured, include its bearer authorization header. Store the returned `tots://` URI privately; it contains credentials. A MAX config carries no account: `provider_data.max` is an empty object (an optional `group_id` from the client's own binding is accepted), the logged-in page in the client's browser or WebView supplies the call, and the server never sees the token. Protect the DB and treat the URI as a bearer secret. The database preserves the invite; server restart rejoins active rooms. Revoke, expiry and provider replacement close the old room bridge. Revoke a device with `DELETE /v1/configs/{device_id}`. The server bridges Jazz/Yandex Docs/Mail.ru Docs/Cups packets into its existing authenticated UDP/TUN dataplane.
 
 The server uses `10.77.0.0/16` for virtual addresses. `scripts/setup-network.sh` configures Linux forwarding/NAT; set `TOTS_UPLINK` if automatic uplink detection is unsuitable. Keep the management API on loopback unless remote access is explicitly configured.
 
