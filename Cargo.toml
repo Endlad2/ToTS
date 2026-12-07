@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["tots-core", "tots-client", "tots-android", "tots-ios", "tots-server", "tots-openwrt"]
-exclude = ["Providers/jazz-session", "Providers/wb-chat", "Providers/wb-chat_login", "Providers/mine-turns"]
+exclude = ["Providers/jazz-session", "Providers/wb-chat", "Providers/wb-chat_login", "Providers/mine-turns", "Providers/captcha_solver"]
 
 [workspace.package]
 version = "0.1.0"

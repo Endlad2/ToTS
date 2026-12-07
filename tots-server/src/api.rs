@@ -864,6 +864,10 @@ fn normalize_provider_data(primary: ProviderName, value: Value) -> Result<Value,
     if let Some(data) = value.get("mine-turns") {
         tots_core::providers::mine_turns::worker_capacity(data).map_err(|error| error.to_string())?;
     }
+    if let Some(data) = value.get("vk-workspace") {
+        tots_core::providers::workspace::worker_capacity(data)
+            .map_err(|error| error.to_string())?;
+    }
     if let Some(data) = value.get("max") {
         // MAX keeps both the account and the group on the client, so a server
         // config carries no provider data at all: it only names the relay.

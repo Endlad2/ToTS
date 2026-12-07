@@ -54,6 +54,7 @@ pub struct BootstrapPool {
     pub(crate) wb_chat: tots_core::providers::wb_chat::WbChatPool,
     pub(crate) telemost: tots_core::providers::telemost::TelemostPool,
     pub(crate) max: tots_core::providers::max::MaxPool,
+    pub(crate) workspace: tots_core::providers::workspace::WorkspacePool,
 }
 
 impl BootstrapPool {
@@ -71,6 +72,7 @@ impl BootstrapPool {
             wb_chat: Default::default(),
             telemost: Default::default(),
             max: Default::default(),
+            workspace: Default::default(),
             state: Mutex::new(State {
                 owned: Vec::new(),
                 next_link: 0,
@@ -289,6 +291,7 @@ mod tests {
                         urls: vec!["turn:127.0.0.1:3478".into()],
                         username: format!("test-user-{generation}"),
                         password: "test-credential".into(),
+                        ca_pem: None,
                     }],
                     signalling: if self.owned {
                         json!({"created_call_ids": [format!("call-{generation}")]})

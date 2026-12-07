@@ -9,11 +9,31 @@ pub struct IceServer {
     pub username: Option<String>,
     pub credential: Option<String>,
 }
-#[derive(Clone, Debug, Default)]
+/// Workers that may share one TURN credential unless a provider says otherwise.
+///
+/// 27 is the coturn `user-quota` of the documented private deployment. A
+/// provider-issued assignment has its own relay-side quota, so a provider that
+/// knows its limit publishes it in [`ProviderBootstrap::workers_per_credential`].
+pub const DEFAULT_WORKERS_PER_CREDENTIAL: usize = 27;
+
+#[derive(Clone, Debug)]
 pub struct ProviderBootstrap {
     pub turn: Vec<crate::transport::turn::TurnCredentials>,
     pub stun_urls: Vec<String>,
     pub signalling: Value,
+    /// Simultaneous allocations one TURN credential accepts on its relay.
+    pub workers_per_credential: usize,
+}
+
+impl Default for ProviderBootstrap {
+    fn default() -> Self {
+        Self {
+            turn: Vec::new(),
+            stun_urls: Vec::new(),
+            signalling: Value::Null,
+            workers_per_credential: DEFAULT_WORKERS_PER_CREDENTIAL,
+        }
+    }
 }
 
 #[async_trait]
@@ -50,7 +70,10 @@ pub mod vk;
 pub mod ya_docs;
 #[path = "../../../Providers/wb_chat.rs"]
 pub mod wb_chat;
+#[path = "../../../Providers/workspace.rs"]
+pub mod workspace;
 pub mod mine_turns;
+pub mod turn_workers;
 
 pub fn make_provider(name: &ProviderName) -> Result<Box<dyn Provider>> {
     match name {
@@ -62,6 +85,7 @@ pub fn make_provider(name: &ProviderName) -> Result<Box<dyn Provider>> {
         ProviderName::Max => Ok(Box::new(max::MaxProvider)),
         ProviderName::Telemost => Ok(Box::new(telemost::TelemostProvider)),
         ProviderName::WbChat => Ok(Box::new(wb_chat::WbChatProvider)),
+        ProviderName::Workspace => Ok(Box::new(workspace::WorkspaceProvider)),
         ProviderName::MineTurns => Ok(Box::new(mine_turns::MineTurnsProvider)),
         ProviderName::Unknown => Err(Error::Provider("unknown provider".into())),
     }

@@ -115,6 +115,7 @@ impl Db {
                 "max" => ProviderName::Max,
                 "telemost" => ProviderName::Telemost,
                 "wb-chat" => ProviderName::WbChat,
+                "vk-workspace" => ProviderName::Workspace,
                 "mine-turns" => ProviderName::MineTurns,
                 _ => ProviderName::Unknown,
             };

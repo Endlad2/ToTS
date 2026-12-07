@@ -1,7 +1,7 @@
 # ToTS — Tun over Trusted Services
 
 
-ToTS carries encrypted L3 VPN packets through VK Calls TURN/UDP, the direct WebRTC-side ingress, SaluteJazz RTP media, Yandex Docs WebSocket, Mail.ru Docs WebSocket, Cups.online Centrifugo rooms, or MAX Calls TURN/WebRTC signaling. The client runs an independent worker pool, keeps latency-sensitive small UDP pinned to one healthy worker, stripes bulk TCP/large UDP across workers in bounded flowlets, and can rebuild a failed worker on the preferred provider or a configured fallback. Windows IPv4 Internet egress through both providers has been verified against three IP services, with clean timed exits and full-tunnel route removal. The same Jazz config also passed a reconnect probe. See [test results](docs/TEST-RESULTS.md).
+ToTS carries encrypted L3 VPN packets through VK Calls TURN/UDP, VK WorkSpace guest-call TURN, the direct WebRTC-side ingress, SaluteJazz RTP media, Yandex Docs WebSocket, Mail.ru Docs WebSocket, Cups.online Centrifugo rooms, or MAX Calls TURN/WebRTC signaling. The client runs an independent worker pool, keeps latency-sensitive small UDP pinned to one healthy worker, stripes bulk TCP/large UDP across workers in bounded flowlets, and can rebuild a failed worker on the preferred provider or a configured fallback. Windows IPv4 Internet egress through both providers has been verified against three IP services, with clean timed exits and full-tunnel route removal. The same Jazz config also passed a reconnect probe. See [test results](docs/TEST-RESULTS.md).
 
 ## Workspace
 
@@ -11,7 +11,7 @@ ToTS carries encrypted L3 VPN packets through VK Calls TURN/UDP, the direct WebR
 - `tots-android`: Android CLI worker binary with `VpnService` TUN-fd support; release packaging renames the executable to `libtots.so` for APK `jniLibs` delivery.
 - `tots-ios`: C ABI/static library for a NetworkExtension host.
 - `tots-server`: Linux TUN, UDP ingress, SQLite and the local management API.
-- `Providers/`: native VK, Jazz, `ya-docs`, `mail-docs`, `cups`, and MAX adapters. MAX call setup uses KometTeam's permissively licensed `kolibri-net` protocol/signaling crate; no Komet GPL application code is copied. No OpenFlux executable/sidecar is used. The bundled MIT-licensed `jazz-session` library remains a path dependency excluded from workspace membership.
+- `Providers/`: native VK, VK WorkSpace (`workspace.rs`), Jazz, `ya-docs`, `mail-docs`, `cups`, and MAX adapters, plus the optional `mine-turns` credential adapter and the `captcha_solver` crate used when a provider answers with a VK SmartCaptcha challenge. MAX call setup uses KometTeam's permissively licensed `kolibri-net` protocol/signaling crate; no Komet GPL application code is copied. No OpenFlux executable/sidecar is used. The bundled MIT-licensed `jazz-session` library remains a path dependency excluded from workspace membership.
 
 ## Server and configuration
 
@@ -48,11 +48,61 @@ For Yandex Telemost, set `"provider": "telemost"` and `"provider_data": {"telemo
 tots-client --config "$TOTS_URI" --n 30 --relay-only --probe-only --no-egress-pinning
 ```
 
-### Own TURN relay (mine-turns)
+### Provider-issued TURN (VK WorkSpace)
 
-Set the preferred provider to `"mine-turns"` when creating a ToTS config through
-the authenticated management API. The following is example provider data, with
-placeholder credentials only:
+TURN is normally borrowed from the providers instead of hosted by the
+operator. `vk-workspace` joins a VK WorkSpace (VK Teams) guest call anonymously
+and uses the TURN assignment the call service hands out:
+
+```json
+{
+  "provider": "vk-workspace",
+  "provider_data": {
+    "vk-workspace": {"call_links": ["https://calls.myteam.mail.ru/join/<invite-code>"]}
+  }
+}
+```
+
+`call_links` accepts one to eight guest invitations (`links`, `join_link`,
+`call_link` and `url` are accepted as aliases). No VK account, cookie or token is
+involved: the client opens a guest session, exchanges it for a call-service
+token and joins the conversation as a guest. If VK answers the guest flow with a
+`error_code: 14` captcha, the bundled captcha solver opens the challenge page,
+solves its proof-of-work and answers the checkbox or slider before retrying the
+join, so an offline client can still bootstrap unattended.
+
+This path was verified end to end against a live guest invitation and a live
+ToTS server: the client joined, opened TURN allocations on
+`turn:90.156.236.120:19302`, and `curl` through the resulting tunnel returned the
+server's public address, including 5 MB and 20 MB downloads. Measured throughput
+was ~0.4–0.5 MB/s (~4 Mbit/s) — the public relay's capacity for this path. Run
+the client with `--egress-interface` (or an equivalent protected socket) once
+full-tunnel routes are installed, or the provider's own HTTPS bootstrap gets
+pulled into the tunnel.
+
+The worker layout is shared by every TURN source. Each worker owns its own TURN
+allocation, socket and ToTS session; one credential — a self-hosted credential
+or a provider assignment — backs a bounded cohort of workers. The cohort size is
+the relay's own quota, not a client constant: a live VK WorkSpace assignment
+accepts exactly **20** simultaneous allocations (the 21st is refused with
+`486 Allocation Quota Reached`), while the documented coturn deployment allows
+27. Raise or lower it per config with `"workers_per_credential": N` (1–64) when
+your relay differs. Add another guest link for `--n 40` and beyond. The client
+rejects an over-capacity request before connecting, including when the provider
+is only a fallback. A guest assignment is cached for a few minutes and refreshed
+in the background, so a 50-worker client performs two joins, not fifty.
+
+Credentials may be `turn:` (plain TURN/UDP) or `turns:` (TURN over DTLS).
+Provider assignments are plain UDP today; a private relay usually advertises
+DTLS, and both use the same allocation maintenance, refresh and channel-binding
+code. `--relay-only` keeps workers on the TURN path.
+
+### Own TURN relay (mine-turns, optional)
+
+`mine-turns` remains available for an operator-hosted relay when provider TURN
+is not wanted. Set the preferred provider to `"mine-turns"` when creating a ToTS
+config through the authenticated management API. The following is example
+provider data, with placeholder credentials only:
 
 ```json
 {
@@ -78,8 +128,10 @@ only your relay is used.
 Each worker owns a separate TURN allocation, socket and ToTS session. A
 credential backs at most 27 slots; use two distinct credentials for `--n 50`.
 The client rejects over-capacity requests, including when mine-turns is a
-fallback. The existing core flowlet scheduler uses healthy workers in parallel;
-one application flow or a saturated relay is not guaranteed a linear speedup.
+fallback. This is the same worker-to-credential policy `vk-workspace` uses for
+provider assignments. The existing core flowlet scheduler uses healthy workers
+in parallel; one application flow or a saturated relay is not guaranteed a
+linear speedup.
 
 [Dedicated coturn deployment and tests](deploy/mine-turns/README.md).
 Keep both TURN credentials and the issued ToTS URI private. Revoke a
@@ -295,7 +347,7 @@ TCP/UDP IP traffic uses best-effort datagram forwarding, relying on the inner tr
 
 Bulk traffic moves between workers at roughly 16 KiB flowlet boundaries. Small UDP (up to 300-byte IP packets) stays sticky unless its short-window load rises above about 75% of one estimated allocation, at which point it is temporarily treated as bulk. Worker selection uses an adaptive token/deficit weight of about 247 kB/s (~2 Mbit/s) per allocation; this is a balancing estimate rather than a hard rate cap. The server receive hot path uses a larger bounded TUN ingress queue and no longer awaits one TUN enqueue plus one ACK network send per incoming IP packet; ACK transmission is handled by a separate per-session batcher. TURN paths also reuse their receive/send packet buffers instead of allocating a ~65 KiB receive Vec and multiple transmit Vecs per datagram. These changes follow the same hot-path separation/buffer-reuse principles as MRTT without importing its source code.
 
-Every worker owns a distinct authenticated `session_id`, so workers from one device cannot overwrite each other on the server. A session must also survive long runs: TURN allocation maintenance is driven by a dedicated keepalive task as well as by the receive loop, the client receive path never blocks on downstream queues, worker restarts are rate-limited and based on an aged RTT baseline, and the server retries transient TUN and database errors instead of silently dropping every session of a device. If a path dies, the same SessionEngine/sequence space is retained while the worker re-probes direct/WebRTC-side and TURN candidates; after repeated preferred-provider failures it tries configured fallback providers. This gives authenticated 0-RTT-like path resumption without importing QUIC wire format. A five-second status line reports TUN MB, healthy/target worker counts, per-provider worker split and the approximate aggregate VK scheduling capacity. TURN/TCP and TURN/TLS are not implemented.
+Every worker owns a distinct authenticated `session_id`, so workers from one device cannot overwrite each other on the server. A session must also survive long runs: TURN allocation maintenance is driven by a dedicated keepalive task as well as by the receive loop, the client receive path never blocks on downstream queues, worker restarts are rate-limited and based on an aged RTT baseline, and the server retries transient TUN and database errors instead of silently dropping every session of a device. If a path dies, the same SessionEngine/sequence space is retained while the worker re-probes direct/WebRTC-side and TURN candidates; after repeated preferred-provider failures it tries configured fallback providers. This gives authenticated 0-RTT-like path resumption without importing QUIC wire format. A five-second status line reports TUN MB, healthy/target worker counts, per-provider worker split and the approximate aggregate VK scheduling capacity. TURN over TCP and TURN/TLS (TLS over TCP) are not implemented; TURN over DTLS is, and provider credentials that advertise `turns:` use it automatically.
 
 ## Build and release delivery
 

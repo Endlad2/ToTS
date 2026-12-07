@@ -64,6 +64,13 @@ fn validate_worker_request(cfg: &ConnectionConfig, workers: usize) -> Result<()>
             anyhow::bail!("--n {workers} exceeds mine-turns capacity {capacity}; provision another TURN credential (27 workers each)");
         }
     }
+    if let Some(data) = cfg.provider_data_for(ProviderName::Workspace) {
+        let capacity = tots_core::providers::workspace::worker_capacity(data)?;
+        if workers > capacity {
+            let per_link = tots_core::providers::workspace::workers_per_credential(data)?;
+            anyhow::bail!("--n {workers} exceeds vk-workspace capacity {capacity}; add another guest call link ({per_link} workers each)");
+        }
+    }
     if cfg.has_provider(ProviderName::Jazz) {
         let data = cfg
             .provider_data_for(ProviderName::Jazz)
@@ -553,6 +560,7 @@ impl WorkerManager {
         let mut telemost_workers = 0usize;
         let mut wb_chat_workers = 0usize;
         let mut mine_turns_workers = 0usize;
+        let mut workspace_workers = 0usize;
         let vk_target = target_count(&self.slots, ProviderName::Vk);
         let jazz_target = target_count(&self.slots, ProviderName::Jazz);
         let ya_docs_target = target_count(&self.slots, ProviderName::YaDocs);
@@ -643,6 +651,7 @@ impl WorkerManager {
                     Some(ProviderName::Telemost) => telemost_workers += 1,
                     Some(ProviderName::WbChat) => wb_chat_workers += 1,
                     Some(ProviderName::MineTurns) => mine_turns_workers += 1,
+                    Some(ProviderName::Workspace) => workspace_workers += 1,
                     _ => {}
                 }
             }
@@ -662,6 +671,7 @@ impl WorkerManager {
             workers_telemost = telemost_workers,
             workers_wb_chat = wb_chat_workers,
             workers_mine_turns = mine_turns_workers,
+            workers_vk_workspace = workspace_workers,
             workers_vk_target = vk_target,
             workers_jazz_target = jazz_target,
             workers_ya_docs_target = ya_docs_target,
@@ -948,6 +958,10 @@ async fn connect_path(
         // One MAX login/call generation backs many independent TURN
         // allocations; logging in per worker would hammer the bound account.
         bootstraps.max.acquire(&data).await?
+    } else if provider_name == ProviderName::Workspace {
+        // One guest join backs a whole worker cohort; joining per worker would
+        // hammer the call service and invite a captcha.
+        bootstraps.workspace.acquire(&data).await?
     } else {
         provider.bootstrap(&data).await?
     };
@@ -977,11 +991,27 @@ async fn connect_path(
     };
     if let Some(path) = native_path {
         candidates.push(path);
-    } else if provider_name == ProviderName::MineTurns {
-        let path = tots_core::providers::mine_turns::connect_worker(
-            &bootstrap, &data, worker_id, SocketAddr::new(peer_ip, cfg.turn_port),
-        ).await?;
-        candidates.push(Arc::new(path));
+    } else if matches!(
+        provider_name,
+        ProviderName::MineTurns | ProviderName::Workspace
+    ) {
+        // Dedicated TURN provider: the worker's credential cohort owns one
+        // allocation per slot. Provider-issued credentials use the same layout.
+        match tots_core::providers::turn_workers::connect_worker(
+            &bootstrap,
+            worker_id,
+            SocketAddr::new(peer_ip, cfg.turn_port),
+        )
+        .await
+        {
+            Ok(path) => candidates.push(Arc::new(path)),
+            Err(error) => {
+                if provider_name == ProviderName::Workspace {
+                    bootstraps.workspace.invalidate().await;
+                }
+                return Err(error.into());
+            }
+        }
     } else {
         if !relay_only {
             match DirectUdpPath::connect(
@@ -1005,7 +1035,11 @@ async fn connect_path(
                 creds
                     .urls
                     .iter()
-                    .filter(|url| url.starts_with("turn:") && !url.contains("transport=tcp"))
+                    .filter(|url| {
+                        let low = url.to_ascii_lowercase();
+                        (low.starts_with("turn:") || low.starts_with("turns:"))
+                            && !low.contains("transport=tcp")
+                    })
                     .map(move |url| (creds, url))
             })
             .collect();
@@ -1018,7 +1052,9 @@ async fn connect_path(
             }
             let mut single = creds.clone();
             single.urls = vec![url.clone()];
-            match TurnUdpPath::connect(&single, SocketAddr::new(peer_ip, cfg.turn_port)).await {
+            match TurnUdpPath::connect_issued(&single, SocketAddr::new(peer_ip, cfg.turn_port))
+                .await
+            {
                 Ok(path) => candidates.push(Arc::new(path)),
                 Err(error) => {
                     warn!(provider=provider_name.as_str(), %error, "TURN candidate failed")
@@ -1560,6 +1596,41 @@ fn now_micros() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_worker_limit_is_known_before_any_join() {
+        let data = serde_json::json!({"call_links": [
+            "https://calls.myteam.mail.ru/join/first-link",
+        ]});
+        let mut cfg = ConnectionConfig {
+            version: 1,
+            peer: "192.0.2.1".into(),
+            webrtc_port: 7800,
+            turn_port: 7801,
+            password: "dummy-tots-password".into(),
+            device_id: uuid::Uuid::nil(),
+            provider: ProviderName::Workspace,
+            provider_data: serde_json::json!({"vk-workspace": data}),
+            mtu: 1200,
+        };
+        // A live guest assignment accepts 20 simultaneous allocations, so the
+        // default capacity of one link is 20 workers, not the coturn 27.
+        validate_worker_request(&cfg, 20).unwrap();
+        assert!(validate_worker_request(&cfg, 21).is_err());
+        // A fallback link is provisioned because any worker may migrate to it.
+        cfg.provider = ProviderName::Vk;
+        cfg.provider_data["vk"] = serde_json::json!({"vk_call_links": ["test"]});
+        assert!(validate_worker_request(&cfg, 21).is_err());
+        cfg.provider_data["vk-workspace"]["call_links"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!("https://calls.myteam.mail.ru/join/second-link"));
+        validate_worker_request(&cfg, 40).unwrap();
+        // An operator can raise the cohort size for a relay with a larger quota.
+        cfg.provider_data["vk-workspace"]["workers_per_credential"] = serde_json::json!(30);
+        validate_worker_request(&cfg, 60).unwrap();
+        assert!(validate_worker_request(&cfg, 61).is_err());
+    }
 
     #[test]
     fn mine_turns_worker_limit_applies_to_primary_and_fallback() {

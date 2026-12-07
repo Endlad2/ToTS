@@ -155,6 +155,7 @@ impl Provider for MaxProvider {
             urls: assignment.urls.clone(),
             username: assignment.username.clone(),
             password: assignment.password.clone(),
+            ca_pem: None,
         }];
         let stun_urls = assignment.stun.clone();
         Ok(ProviderBootstrap {
@@ -165,6 +166,7 @@ impl Provider for MaxProvider {
                 "group_id": group_id,
                 "conversation_id": assignment.conversation_id,
             }),
+            ..ProviderBootstrap::default()
         })
     }
 
@@ -326,9 +328,11 @@ mod tests {
                 urls: assignment.urls.clone(),
                 username: assignment.username.clone(),
                 password: assignment.password.clone(),
+                ca_pem: None,
             }],
             stun_urls: assignment.stun.clone(),
             signalling: Value::Null,
+            ..ProviderBootstrap::default()
         };
         assert!(turn_ttl(&bootstrap).is_some());
     }

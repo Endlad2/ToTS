@@ -28,6 +28,9 @@ pub struct TurnCredentials {
     pub urls: Vec<String>,
     pub username: String,
     pub password: String,
+    /// Optional private CA bundle for `turns:` endpoints. Public roots are used
+    /// when this is empty; provider-issued credentials leave it empty.
+    pub ca_pem: Option<String>,
 }
 impl std::fmt::Debug for TurnCredentials {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -77,6 +80,40 @@ impl TurnWire {
 }
 
 impl TurnUdpPath {
+    /// Connect using whichever scheme the credential carries.
+    ///
+    /// Providers issue `turn:` (plain UDP) assignments, while privately hosted
+    /// relays usually advertise `turns:` (DTLS). A credential may list several
+    /// candidates; the first one that completes an allocation wins.
+    pub async fn connect_issued(credentials: &TurnCredentials, peer: SocketAddr) -> Result<Self> {
+        let mut last = None;
+        for url in &credentials.urls {
+            let trimmed = url.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            // The scheme is matched case-insensitively but the DTLS endpoint
+            // parser expects the canonical spelling.
+            let canonical = if let Some(rest) = lower.strip_prefix("turns:") {
+                format!("turns:{}", &trimmed[trimmed.len() - rest.len()..])
+            } else if let Some(rest) = lower.strip_prefix("turn:") {
+                format!("turn:{}", &trimmed[trimmed.len() - rest.len()..])
+            } else {
+                continue;
+            };
+            let mut single = credentials.clone();
+            single.urls = vec![canonical];
+            let result = if lower.starts_with("turns:") {
+                Self::connect_dtls(&single, peer, credentials.ca_pem.as_deref()).await
+            } else {
+                Self::connect(&single, peer).await
+            };
+            match result {
+                Ok(path) => return Ok(path),
+                Err(error) => last = Some(error),
+            }
+        }
+        Err(last.unwrap_or_else(|| Error::Transport("no usable TURN URL".into())))
+    }
+
     pub async fn connect(credentials: &TurnCredentials, peer: SocketAddr) -> Result<Self> {
         let url = credentials
             .urls
@@ -268,6 +305,16 @@ fn operation_request(method: u16, auth: &Auth, peer: SocketAddr, channel: u16) -
     auth_request_with_tx(method, auth, attrs, tx)
 }
 
+fn operation_name(method: u16) -> &'static str {
+    match method {
+        stun::ALLOCATE_REQUEST => "Allocate",
+        stun::REFRESH_REQUEST => "Refresh",
+        stun::CREATE_PERMISSION_REQUEST => "CreatePermission",
+        stun::CHANNEL_BIND_REQUEST => "ChannelBind",
+        _ => "operation",
+    }
+}
+
 fn update_nonce(auth: &mut Auth, response: &stun::Message) -> Result<()> {
     if response
         .attr(stun::ATTR_REALM)
@@ -295,7 +342,12 @@ async fn authenticated_exchange(
         let response = exchange(socket, &operation_request(method, auth, peer, channel)?).await?;
         match stun::error_code(&response) {
             Some(438) if attempt < NONCE_RETRIES => update_nonce(auth, &response)?,
-            Some(code) => return Err(Error::Transport(format!("TURN operation error {code}"))),
+            Some(code) => {
+                return Err(Error::Transport(format!(
+                    "TURN {} failed with error {code}",
+                    operation_name(method)
+                )))
+            }
             None if response.ty == method | 0x0100 => return Ok(response),
             None => return Err(Error::Transport("TURN malformed error response".into())),
         }
@@ -649,11 +701,28 @@ mod tests {
                 urls: vec![format!("turn:{address}")],
                 username: "test-user".into(),
                 password: "test-password".into(),
+                ca_pem: None,
             },
             refreshes,
             binds,
             task,
         }
+    }
+
+    #[tokio::test]
+    async fn issued_credentials_without_a_turn_url_fail_before_any_socket() {
+        let credentials = TurnCredentials {
+            urls: vec!["stun:relay.example.test:3478".into()],
+            username: "user".into(),
+            password: "password".into(),
+            ca_pem: None,
+        };
+        let result =
+            TurnUdpPath::connect_issued(&credentials, "127.0.0.1:7801".parse().unwrap()).await;
+        let Err(Error::Transport(message)) = result else {
+            panic!("an assignment without a TURN URL must be rejected");
+        };
+        assert!(message.contains("no usable TURN URL"));
     }
 
     #[test]
@@ -662,6 +731,7 @@ mod tests {
             urls: vec!["turns:test.example".into()],
             username: "secret-username".into(),
             password: "secret-password".into(),
+            ca_pem: None,
         };
         let printed = format!("{c:?}");
         assert!(!printed.contains("secret"));
@@ -679,6 +749,7 @@ mod tests {
             urls: vec![url.clone()],
             username: std::env::var("TOTS_TEST_TURNS_USER").unwrap(),
             password: std::env::var("TOTS_TEST_TURNS_PASSWORD").unwrap(),
+            ca_pem: Some(ca.clone()),
         };
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         // Conduct the actual DNS/IP-verified DTLS, credential exchange,

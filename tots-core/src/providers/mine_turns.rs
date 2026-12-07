@@ -1,5 +1,11 @@
-//! Configuration adapter and worker-to-allocation policy for our own TURN.
-use super::{Provider, ProviderBootstrap};
+//! Configuration adapter for an operator-hosted TURN relay.
+//!
+//! The credential source is the only thing this module owns: the worker layout
+//! (one allocation per worker, one credential cohort per relay quota) and the
+//! transport selection are shared with provider-issued assignments in
+//! [`super::turn_workers`].
+
+use super::{turn_workers, Provider, ProviderBootstrap};
 use crate::{
     transport::turn::{TurnCredentials, TurnUdpPath},
     Error, Result,
@@ -8,12 +14,16 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::net::SocketAddr;
 
-pub const WORKERS_PER_CREDENTIAL: usize = 27;
+/// Workers that may share one configured credential.
+pub use super::turn_workers::WORKERS_PER_CREDENTIAL;
 
 pub struct MineTurnsProvider;
 
 pub fn worker_capacity(data: &Value) -> Result<usize> {
-    Ok(read_config(data)?.credentials.len() * WORKERS_PER_CREDENTIAL)
+    Ok(turn_workers::capacity(
+        read_config(data)?.credentials.len(),
+        WORKERS_PER_CREDENTIAL,
+    ))
 }
 
 fn read_config(data: &Value) -> Result<::mine_turns::Config> {
@@ -33,6 +43,7 @@ impl Provider for MineTurnsProvider {
                     urls: vec![credentials.url],
                     username: credentials.username,
                     password: credentials.password,
+                    ca_pem: config.ca_pem.clone(),
                 })
                 .collect(),
             ..ProviderBootstrap::default()
@@ -40,26 +51,13 @@ impl Provider for MineTurnsProvider {
     }
 }
 
-/// Keep an immutable slot-to-credential map across retries. A retry never
-/// consumes capacity reserved for another credential or opens a parallel
-/// candidate allocation for this worker.
-fn credential_for_worker(bootstrap: &ProviderBootstrap, worker: usize) -> Result<&TurnCredentials> {
-    bootstrap
-        .turn
-        .get(worker / WORKERS_PER_CREDENTIAL)
-        .ok_or_else(|| Error::Config("mine-turns worker exceeds provisioned TURN capacity".into()))
-}
-
+/// Open this worker's own allocation on the configured relay.
 pub async fn connect_worker(
     bootstrap: &ProviderBootstrap,
-    data: &Value,
     worker: usize,
     peer: SocketAddr,
 ) -> Result<TurnUdpPath> {
-    let credentials = credential_for_worker(bootstrap, worker)?;
-    // The provider bootstrap validates the complete record before this point.
-    let ca = data.get("ca_pem").and_then(Value::as_str);
-    TurnUdpPath::connect_dtls(credentials, peer, ca).await
+    turn_workers::connect_worker(bootstrap, worker, peer).await
 }
 
 #[cfg(test)]
@@ -80,13 +78,13 @@ mod tests {
     async fn two_credentials_cover_exactly_two_cohorts() {
         let data = fixture();
         assert_eq!(worker_capacity(&data).unwrap(), 54);
-        let b = MineTurnsProvider.bootstrap(&data).await.unwrap();
-        for index in 0..27 {
-            assert_eq!(credential_for_worker(&b, index).unwrap().username, "slot-1");
-        }
-        for index in 27..54 {
-            assert_eq!(credential_for_worker(&b, index).unwrap().username, "slot-2");
-        }
-        assert!(credential_for_worker(&b, 54).is_err());
+        let bootstrap = MineTurnsProvider.bootstrap(&data).await.unwrap();
+        assert_eq!(turn_workers::capacity_of(&bootstrap), 54);
+        assert_eq!(bootstrap.turn[0].username, "slot-1");
+        assert_eq!(bootstrap.turn[1].username, "slot-2");
+        assert!(bootstrap
+            .turn
+            .iter()
+            .all(|credentials| credentials.ca_pem.is_none()));
     }
 }

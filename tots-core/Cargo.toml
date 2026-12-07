@@ -36,6 +36,7 @@ argon2 = "0.5"
 jazz-session = { path = "../Providers/jazz-session" }
 wb-chat = { path = "../Providers/wb-chat" }
 mine-turns = { path = "../Providers/mine-turns" }
+captcha-solver = { path = "../Providers/captcha_solver" }
 webrtc = "0.17"
 dtls = "0.17"
 webrtc-util = { version = "0.17", default-features = false, features = ["conn"] }

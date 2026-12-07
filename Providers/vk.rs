@@ -83,6 +83,7 @@ impl Provider for VkProvider {
                         urls: turn_urls,
                         username,
                         password,
+                        ca_pem: None,
                     });
                 }
             }
@@ -96,6 +97,7 @@ impl Provider for VkProvider {
             turn,
             stun_urls: stun,
             signalling: json!({"provider":"vk","calls":signalling,"created_call_ids":created_call_ids}),
+            ..ProviderBootstrap::default()
         })
     }
 

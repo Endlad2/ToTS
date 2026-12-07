@@ -1,3 +1,111 @@
+## Provider-sourced TURN and VK WorkSpace (2026-12-07)
+
+The `mine-turns-dtls` branch's TURN work is kept intact: TURN over DTLS
+(`turn_dtls.rs`), reusable send/receive buffers, allocation maintenance driven
+by both `recv` and `keepalive`, and one allocation per worker. What changed is
+the credential source. TURN credentials now normally come from the providers,
+not from an operator-hosted relay:
+
+- `tots-core/src/providers/turn_workers.rs` owns the single worker layout:
+  every TURN worker has its own allocation/socket/session and one credential
+  backs a bounded cohort. The cohort size travels with the bootstrap
+  (`ProviderBootstrap::workers_per_credential`) because it is a relay quota: a
+  live VK WorkSpace assignment accepts 20 allocations (the 21st answers `486`),
+  the documented coturn deployment 27. `vk-workspace` accepts a
+  `workers_per_credential` override (1–64).
+  `TurnUdpPath::connect_issued` picks the scheme from the credential
+  (`turn:` = TURN/UDP, `turns:` = TURN/DTLS with an optional private CA carried
+  on `TurnCredentials::ca_pem`).
+- `mine-turns` stays available as an optional provider for an operator relay;
+  it now delegates the same mapping and connection path.
+- New `vk-workspace` provider (`Providers/workspace.rs`, aliases `workspace`,
+  `vk-teams`, `myteam`): a VK WorkSpace (VK Teams) guest call link
+  (`https://calls.myteam.mail.ru/join/<code>`) is enough. The provider opens a
+  guest session, exchanges it for a call-service token, joins the conversation
+  anonymously and returns the TURN assignment. No account, cookie or token is
+  configured. `WorkspacePool` joins once per link per few minutes (single
+  flight) so a 50-worker client performs two joins, and drops the cache when a
+  worker could not use the assignment.
+- `Providers/captcha_solver` is a separate Apache-2.0 crate that solves VK
+  SmartCaptcha when a provider flow answers `error_code: 14`: challenge page
+  parsing, hashcash PoW, widget announcement, and a checkbox or slider answer
+  whose swap prefixes are ranked by seam continuity. Requests use `primp` for a
+  desktop-Chrome TLS/HTTP2 fingerprint, with `primp-rustls =0.23.40` and
+  `primp-tokio-rustls =0.26.5` pinned because `primp 1.3.1` compiles against
+  those exact fork releases. Errors never carry a response body, redirect URL or
+  session token.
+- Wiring: `ProviderName::Workspace` with config validation and capacity, server
+  `db`/`api` persistence and validation, desktop and Android worker pools with
+  `workers_vk_workspace` telemetry, and capacity checks that apply to a primary
+  or fallback `vk-workspace` provider. Both clients use `connect_issued`, so a
+  provider that ever advertises `turns:` gets DTLS without new worker code.
+- `cargo check --workspace --all-targets`, `cargo test` for core/client/server/
+  Android and `cargo test` for `Providers/captcha_solver` pass locally
+  (TURN DTLS/coturn tests remain opt-in and ignored). Android/OpenWrt cross
+  builds were not run (no NDK/toolchain in this environment); the new
+  `primp`/`aws-lc-rs` dependency tree is the item to watch there.
+
+### Live check against a real guest invitation
+
+`tots-core/examples/workspace_live.rs` runs the provider against a real
+invitation and opens real allocations. Against
+a real VK WorkSpace guest invitation it confirmed:
+
+- the whole guest flow works end to end (`rapi/auth/guest` → `wim/aim/startSession`
+  → `rapi/okcalls/getAuthToken` → `auth.anonymLogin` →
+  `vchat.joinConversationByLink`) in 1–2.5 s and returns one TURN assignment:
+  `turn:90.156.236.120:19302`, `turn:95.163.34.189:19302`;
+- both relay endpoints complete Allocate/CreatePermission/ChannelBind in
+  ~0.4 s and accept a real encrypted ToTS datagram (the RTP-wrapped channel
+  data path), then deallocate;
+- the relay quota per assignment is **20**, not 27: allocations 1..=20 succeed
+  and the 21st answers `486 Allocation Quota Reached`. The quota is released on
+  deallocation and the same 20 succeed again in the next round. `turn_workers`
+  therefore takes the cohort size from the bootstrap instead of a global
+  constant, and `vk-workspace` defaults to 20 with a
+  `workers_per_credential` override (1–64);
+- `WorkspacePool` caching works: the second acquire is a cache hit (~80 µs vs
+  ~1–2 s), so a multi-worker client performs one join per link;
+- the real `tots-client` binary accepts the provider, joins, allocates and then
+  reports probe timeouts only because the checked peer (`1.1.1.1:7801`) is not a
+  ToTS server. A full tunnel could not be measured here: the test host is behind
+  NAT (public `155.254.35.209`, local `192.168.1.102`), so the relay cannot
+  deliver return traffic to a locally started `tots-server`.
+
+Two defects were found and fixed by this check: the AIM session id is spelled
+`aimsid` in the wire reply (the provider read `aimSid` and always failed), and
+TURN errors now name the failed operation (`Allocate`/`CreatePermission`/…)
+instead of only a numeric code.
+
+### End-to-end tunnel through a provider relay
+
+A real config was issued by the management API of the live server
+(`31.77.148.203`, new `tots-server` binary) with `provider: "vk-workspace"`, and
+a client was run inside a Docker container with `CAP_NET_ADMIN` and
+`/dev/net/tun` so a real TUN could be installed:
+
+- 4/4 workers healthy, one TURN allocation each, RTT 134–142 ms;
+- `curl https://api.ipify.org` through the tunnel returned the **server's**
+  public address (`31.77.148.203`) on every attempt, i.e. traffic really
+  traversed `client → VK relay → ToTS server → Internet`;
+- a 5 MB and a 20 MB download completed through the tunnel with
+  `tun_rx_mb` matching the transferred size, no retransmits and 5/5 subsequent
+  requests successful. Measured throughput was ~0.43 MB/s with one worker and
+  ~0.5 MB/s with four (≈4 Mbit/s), which is the public relay's capacity for this
+  path, not a client limit;
+- the client must run with `--egress-interface` (or an equivalent protected
+  socket) as soon as the full-tunnel routes are installed: without it the
+  provider's own HTTPS bootstrap is pulled into the TUN and the join fails. This
+  is the documented egress-pinning invariant, now confirmed on a real
+  provider-issued TURN path.
+
+One environment issue was diagnosed during the run and is **not** a ToTS defect:
+the test server also runs another VPN service whose TUN (`mrttraw0`) uses the
+same `10.77.0.0/16` subnet, so the kernel routed the client's virtual IP to that
+interface instead of `tots0` and return traffic never reached the ToTS client.
+A `/32` route to `tots0` made the tunnel work. Two ToTS instances on one host
+must not share a virtual subnet.
+
 ## Android API 24 linker fix (2026-11-14)
 
 Android arm64 builds now target API 24 by default and CI/Release pin `ANDROID_API=24`. The WebRTC interface-enumeration dependency references bionic `getifaddrs`/`freeifaddrs`, which are unavailable when linking against Android API 23. `scripts/build-android.sh` rejects API levels below 24 with a direct diagnostic so the undefined-symbol linker failure cannot silently return.

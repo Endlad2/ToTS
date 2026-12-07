@@ -23,6 +23,8 @@ pub enum ProviderName {
     Telemost,
     #[serde(rename = "wb-chat")]
     WbChat,
+    #[serde(rename = "vk-workspace")]
+    Workspace,
     #[serde(rename = "mine-turns")]
     MineTurns,
     #[serde(other)]
@@ -30,7 +32,7 @@ pub enum ProviderName {
 }
 
 impl ProviderName {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Vk,
         Self::Jazz,
         Self::YaDocs,
@@ -39,6 +41,7 @@ impl ProviderName {
         Self::Max,
         Self::Telemost,
         Self::WbChat,
+        Self::Workspace,
         Self::MineTurns,
     ];
 
@@ -52,6 +55,7 @@ impl ProviderName {
             "max" | "max.ru" | "max-messenger" => Ok(Self::Max),
             "telemost" => Ok(Self::Telemost),
             "wb-chat" | "wbchat" => Ok(Self::WbChat),
+            "vk-workspace" | "workspace" | "vk-teams" | "myteam" => Ok(Self::Workspace),
             "mine-turns" => Ok(Self::MineTurns),
             other => Err(Error::Config(format!("unsupported provider {other:?}"))),
         }
@@ -67,6 +71,7 @@ impl ProviderName {
             Self::Max => "max",
             Self::Telemost => "telemost",
             Self::WbChat => "wb-chat",
+            Self::Workspace => "vk-workspace",
             Self::MineTurns => "mine-turns",
             Self::Unknown => "unknown",
         }
@@ -262,6 +267,9 @@ fn validate_provider(provider: ProviderName, data: &Value) -> Result<()> {
         }
         ProviderName::WbChat => {
             crate::providers::wb_chat::accounts(data)?;
+        }
+        ProviderName::Workspace => {
+            crate::providers::workspace::worker_capacity(data)?;
         }
         ProviderName::MineTurns => {
             crate::providers::mine_turns::worker_capacity(data)?;

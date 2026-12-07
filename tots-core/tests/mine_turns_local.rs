@@ -61,16 +61,15 @@ async fn encrypted_sessions_exchange_packets_over_real_dtls_allocations() -> any
         #[allow(unreachable_code)]
         Ok::<(), anyhow::Error>(())
     });
-    let config = Arc::new(data);
     let bootstrap = Arc::new(bootstrap);
     let limit = Arc::new(Semaphore::new(7));
     let mut startup = JoinSet::new();
     for (index, engine) in clients.into_iter().enumerate() {
-        let (config, bootstrap, limit) = (config.clone(), bootstrap.clone(), limit.clone());
+        let (bootstrap, limit) = (bootstrap.clone(), limit.clone());
         startup.spawn(async move {
             let _slot = limit.acquire().await?;
             let path: Arc<dyn DatagramPath> = Arc::new(
-                mine_turns::connect_worker(&bootstrap, &config, index, address).await?
+                mine_turns::connect_worker(&bootstrap, index, address).await?
             );
             probe::probe(&engine, path.clone(), Duration::from_secs(8)).await?;
             Ok::<_, anyhow::Error>((index, engine, path))

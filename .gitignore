@@ -1,4 +1,5 @@
 /target
+Providers/*/target/
 *.db
 *.db-shm
 *.db-wal
