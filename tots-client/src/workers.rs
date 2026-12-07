@@ -58,6 +58,12 @@ fn validate_worker_request(cfg: &ConnectionConfig, workers: usize) -> Result<()>
         anyhow::bail!("--n must be between 1 and 256");
     }
     cfg.validate()?;
+    if let Some(data) = cfg.provider_data_for(ProviderName::MineTurns) {
+        let capacity = tots_core::providers::mine_turns::worker_capacity(data)?;
+        if workers > capacity {
+            anyhow::bail!("--n {workers} exceeds mine-turns capacity {capacity}; provision another TURN credential (27 workers each)");
+        }
+    }
     if cfg.has_provider(ProviderName::Jazz) {
         let data = cfg
             .provider_data_for(ProviderName::Jazz)
@@ -546,6 +552,7 @@ impl WorkerManager {
         let mut max_workers = 0usize;
         let mut telemost_workers = 0usize;
         let mut wb_chat_workers = 0usize;
+        let mut mine_turns_workers = 0usize;
         let vk_target = target_count(&self.slots, ProviderName::Vk);
         let jazz_target = target_count(&self.slots, ProviderName::Jazz);
         let ya_docs_target = target_count(&self.slots, ProviderName::YaDocs);
@@ -635,6 +642,7 @@ impl WorkerManager {
                     Some(ProviderName::Max) => max_workers += 1,
                     Some(ProviderName::Telemost) => telemost_workers += 1,
                     Some(ProviderName::WbChat) => wb_chat_workers += 1,
+                    Some(ProviderName::MineTurns) => mine_turns_workers += 1,
                     _ => {}
                 }
             }
@@ -653,6 +661,7 @@ impl WorkerManager {
             workers_max = max_workers,
             workers_telemost = telemost_workers,
             workers_wb_chat = wb_chat_workers,
+            workers_mine_turns = mine_turns_workers,
             workers_vk_target = vk_target,
             workers_jazz_target = jazz_target,
             workers_ya_docs_target = ya_docs_target,
@@ -968,6 +977,11 @@ async fn connect_path(
     };
     if let Some(path) = native_path {
         candidates.push(path);
+    } else if provider_name == ProviderName::MineTurns {
+        let path = tots_core::providers::mine_turns::connect_worker(
+            &bootstrap, &data, worker_id, SocketAddr::new(peer_ip, cfg.turn_port),
+        ).await?;
+        candidates.push(Arc::new(path));
     } else {
         if !relay_only {
             match DirectUdpPath::connect(
@@ -1546,6 +1560,33 @@ fn now_micros() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mine_turns_worker_limit_applies_to_primary_and_fallback() {
+        let data = serde_json::json!({"credentials": [
+            {"url":"turns:relay.example.test:5349?transport=udp", "username":"test-one", "password":"dummy-only"}
+        ]});
+        let mut cfg = ConnectionConfig {
+            version: 1,
+            peer: "192.0.2.1".into(),
+            webrtc_port: 7800,
+            turn_port: 7801,
+            password: "dummy-tots-password".into(),
+            device_id: uuid::Uuid::nil(),
+            provider: ProviderName::MineTurns,
+            provider_data: serde_json::json!({"mine-turns":data}),
+            mtu: 1200,
+        };
+        validate_worker_request(&cfg, 27).unwrap();
+        assert!(validate_worker_request(&cfg, 28).is_err());
+        cfg.provider = ProviderName::Vk;
+        cfg.provider_data["vk"] = serde_json::json!({"vk_call_links":["test"]});
+        assert!(validate_worker_request(&cfg, 28).is_err());
+        cfg.provider_data["mine-turns"]["credentials"].as_array_mut().unwrap().push(
+            serde_json::json!({"url":"turns:relay.example.test:5349", "username":"test-two", "password":"dummy-only"})
+        );
+        validate_worker_request(&cfg, 50).unwrap();
+    }
 
     #[test]
     fn jazz_worker_request_cannot_exceed_provisioned_rooms() {

@@ -1,0 +1,4 @@
+FROM debian:trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates coturn curl iproute2 libssl3t64 openssl python3 \
+ && rm -rf /var/lib/apt/lists/*

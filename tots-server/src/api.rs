@@ -78,6 +78,11 @@ async fn create(
         return Err((StatusCode::BAD_REQUEST, "password too short".into()));
     }
     let mut provider_data = normalize_provider_data(provider, req.provider_data).map_err(bad)?;
+    if provider_data.get("mine-turns").is_some()
+        && s.args.admin_token.as_deref().is_none_or(str::is_empty)
+    {
+        return Err((StatusCode::FORBIDDEN, "setting mine-turns credentials requires an admin token".into()));
+    }
     if let Some(session) = req.wb_chat_server_session {
         if s.args.admin_token.as_deref().is_none_or(str::is_empty) {
             return Err((
@@ -855,6 +860,9 @@ fn normalize_provider_data(primary: ProviderName, value: Value) -> Result<Value,
     }
     if let Some(data) = value.get("telemost") {
         tots_core::providers::telemost::configured_room(data).map_err(|error| error.to_string())?;
+    }
+    if let Some(data) = value.get("mine-turns") {
+        tots_core::providers::mine_turns::worker_capacity(data).map_err(|error| error.to_string())?;
     }
     if let Some(data) = value.get("max") {
         // MAX keeps both the account and the group on the client, so a server

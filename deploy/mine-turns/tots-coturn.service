@@ -1,0 +1,22 @@
+[Unit]
+Description=ToTS dedicated DTLS TURN relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=turnserver
+Group=turnserver
+ExecStartPre=+/usr/sbin/nft -f /etc/tots-coturn/dtls-only.nft
+ExecStart=/usr/bin/turnserver -c /etc/tots-coturn/turnserver.conf
+Restart=on-failure
+RuntimeDirectory=tots-coturn
+StateDirectory=tots-coturn
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

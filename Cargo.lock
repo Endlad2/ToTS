@@ -1723,6 +1723,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
+name = "mine-turns"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3208,21 +3217,25 @@ dependencies = [
 name = "tots-core"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "argon2",
  "async-trait",
  "base64 0.22.1",
  "bytes",
  "chacha20poly1305",
  "crc32fast",
+ "dtls",
  "flate2",
  "futures-util",
  "hmac 0.12.1",
  "jazz-session",
  "md-5",
+ "mine-turns",
  "parking_lot",
  "portable-atomic",
  "rand 0.8.8",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha1",
@@ -3235,7 +3248,9 @@ dependencies = [
  "url",
  "uuid",
  "wb-chat",
+ "webpki-roots 1.0.11",
  "webrtc",
+ "webrtc-util",
  "yawc",
 ]
 

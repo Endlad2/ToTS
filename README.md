@@ -48,6 +48,43 @@ For Yandex Telemost, set `"provider": "telemost"` and `"provider_data": {"telemo
 tots-client --config "$TOTS_URI" --n 30 --relay-only --probe-only --no-egress-pinning
 ```
 
+### Own TURN relay (mine-turns)
+
+Set the preferred provider to `"mine-turns"` when creating a ToTS config through
+the authenticated management API. The following is example provider data, with
+placeholder credentials only:
+
+```json
+{
+  "mine-turns": {
+    "credentials": [
+      {
+        "url": "turns:relay.example.net:5349?transport=udp",
+        "username": "device-a-1",
+        "password": "<private TURN password>"
+      }
+    ]
+  }
+}
+```
+
+For a private CA, add its public PEM as the `ca_pem` JSON string in the
+`mine-turns` object. Never include a private key. The client verifies the
+certificate and endpoint identity. It makes no plaintext or direct connection
+for this provider. If you also configure another provider, the ordinary
+provider-level fallback policy applies; omit other providers when testing that
+only your relay is used.
+
+Each worker owns a separate TURN allocation, socket and ToTS session. A
+credential backs at most 27 slots; use two distinct credentials for `--n 50`.
+The client rejects over-capacity requests, including when mine-turns is a
+fallback. The existing core flowlet scheduler uses healthy workers in parallel;
+one application flow or a saturated relay is not guaranteed a linear speedup.
+
+[Dedicated coturn deployment and tests](deploy/mine-turns/README.md).
+Keep both TURN credentials and the issued ToTS URI private. Revoke a
+compromised TURN credential on coturn separately from revoking the ToTS config.
+
 Native document/room providers use the same worker/fallback machinery:
 
 ```json

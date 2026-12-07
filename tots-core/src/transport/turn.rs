@@ -3,9 +3,11 @@ use crate::{
     Error, Result,
 };
 use async_trait::async_trait;
+
+#[path = "turn_dtls.rs"]
+mod dtls;
 use std::{
     net::{SocketAddr, ToSocketAddrs},
-    sync::Arc,
     time::Duration,
 };
 use tokio::{net::UdpSocket, sync::Mutex, time::Instant};
@@ -21,13 +23,21 @@ const MAINTENANCE_METHODS: [u16; 3] = [
     stun::CHANNEL_BIND_REQUEST,
 ];
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct TurnCredentials {
     pub urls: Vec<String>,
     pub username: String,
     pub password: String,
 }
-#[derive(Clone, Debug)]
+impl std::fmt::Debug for TurnCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnCredentials")
+            .field("url_count", &self.urls.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
 struct Auth {
     username: String,
     realm: String,
@@ -36,7 +46,8 @@ struct Auth {
 }
 
 pub struct TurnUdpPath {
-    socket: Arc<UdpSocket>,
+    wire: TurnWire,
+    server: SocketAddr,
     channel: u16,
     name: String,
     _relay: SocketAddr,
@@ -44,6 +55,27 @@ pub struct TurnUdpPath {
     send_buffer: Mutex<Vec<u8>>,
     receive_buffer: Mutex<Vec<u8>>,
 }
+enum TurnWire {
+    Udp(UdpSocket),
+    Dtls(Box<dtls::SecureWire>),
+}
+
+impl TurnWire {
+    async fn send(&self, data: &[u8]) -> Result<usize> {
+        match self {
+            Self::Udp(socket) => Ok(socket.send(data).await?),
+            Self::Dtls(wire) => wire.send(data).await,
+        }
+    }
+
+    async fn recv(&self, data: &mut [u8]) -> Result<usize> {
+        match self {
+            Self::Udp(socket) => Ok(socket.recv(data).await?),
+            Self::Dtls(wire) => wire.recv(data).await,
+        }
+    }
+}
+
 impl TurnUdpPath {
     pub async fn connect(credentials: &TurnCredentials, peer: SocketAddr) -> Result<Self> {
         let url = credentials
@@ -54,7 +86,36 @@ impl TurnUdpPath {
         let server = parse_turn_udp(url)?;
         // The allocation socket leaves through the physical underlay: after a
         // full-tunnel route change it must not be carried by the ToTS TUN.
-        let socket = Arc::new(super::socket::connect_udp_pinned(server).await?);
+        let wire = TurnWire::Udp(super::socket::connect_udp_pinned(server).await?);
+        Self::allocate(credentials, peer, server, wire).await
+    }
+
+    /// Establish TURN over DTLS using verified server certificates. A provided
+    /// CA replaces the public roots. This entry point never tries plain UDP.
+    pub async fn connect_dtls(
+        credentials: &TurnCredentials,
+        peer: SocketAddr,
+        ca_pem: Option<&str>,
+    ) -> Result<Self> {
+        let url = credentials
+            .urls
+            .iter()
+            .find(|url| url.starts_with("turns:"))
+            .ok_or_else(|| Error::Transport("no TURN/DTLS URL".into()))?;
+        let (server, wire) = dtls::SecureWire::connect(url, ca_pem).await?;
+        Self::allocate(credentials, peer, server, TurnWire::Dtls(Box::new(wire))).await
+    }
+
+    async fn allocate(
+        credentials: &TurnCredentials,
+        peer: SocketAddr,
+        server: SocketAddr,
+        wire: TurnWire,
+    ) -> Result<Self> {
+        let name = match &wire {
+            TurnWire::Udp(_) => format!("turn:{server}"),
+            TurnWire::Dtls(_) => format!("turns:{server}"),
+        };
         let unauth = stun::encode(
             stun::ALLOCATE_REQUEST,
             stun::transaction(),
@@ -64,7 +125,7 @@ impl TurnUdpPath {
             }],
             None,
         )?;
-        let first = exchange(&socket, &unauth).await?;
+        let first = exchange(&wire, &unauth).await?;
         let realm = std::str::from_utf8(
             first
                 .attr(stun::ATTR_REALM)
@@ -87,8 +148,7 @@ impl TurnUdpPath {
         };
         let channel = 0x4000u16;
         let allocated =
-            authenticated_exchange(&socket, &mut auth, stun::ALLOCATE_REQUEST, peer, channel)
-                .await?;
+            authenticated_exchange(&wire, &mut auth, stun::ALLOCATE_REQUEST, peer, channel).await?;
         let relay = stun::parse_xor_addr(
             allocated
                 .attr(stun::ATTR_XOR_RELAYED_ADDRESS)
@@ -96,26 +156,20 @@ impl TurnUdpPath {
             allocated.tx,
         )?;
         authenticated_exchange(
-            &socket,
+            &wire,
             &mut auth,
             stun::CREATE_PERMISSION_REQUEST,
             peer,
             channel,
         )
         .await?;
-        authenticated_exchange(
-            &socket,
-            &mut auth,
-            stun::CHANNEL_BIND_REQUEST,
-            peer,
-            channel,
-        )
-        .await?;
+        authenticated_exchange(&wire, &mut auth, stun::CHANNEL_BIND_REQUEST, peer, channel).await?;
         let interval = refresh_interval(&allocated)?;
         Ok(Self {
-            socket,
+            wire,
+            server,
             channel,
-            name: format!("turn:{}", server),
+            name,
             _relay: relay,
             maintenance: Mutex::new(Maintenance {
                 auth,
@@ -145,7 +199,7 @@ impl TurnUdpPath {
     /// Refresh the allocation from outside the receive loop.
     pub async fn refresh_allocation(&self) -> Result<()> {
         if let Some(control) = self.poll_maintenance().await? {
-            self.socket.send(&control).await?;
+            self.wire.send(&control).await?;
         }
         Ok(())
     }
@@ -168,7 +222,7 @@ fn auth_request_with_tx(
     attrs.append(&mut extra);
     stun::encode(ty, tx, &attrs, Some(&a.key))
 }
-async fn exchange(socket: &UdpSocket, request: &[u8]) -> Result<stun::Message> {
+async fn exchange(socket: &TurnWire, request: &[u8]) -> Result<stun::Message> {
     let sent = stun::decode(request)?;
     let mut buffer = [0u8; 2048];
     for attempt in 0..CONTROL_ATTEMPTS {
@@ -231,7 +285,7 @@ fn update_nonce(auth: &mut Auth, response: &stun::Message) -> Result<()> {
 }
 
 async fn authenticated_exchange(
-    socket: &UdpSocket,
+    socket: &TurnWire,
     auth: &mut Auth,
     method: u16,
     peer: SocketAddr,
@@ -362,7 +416,7 @@ fn parse_turn_udp(value: &str) -> Result<SocketAddr> {
     let raw = value.trim();
     if raw.to_ascii_lowercase().starts_with("turns:") {
         return Err(Error::Transport(
-            "TURN/TLS is not enabled in this build".into(),
+            "TURN/DTLS requires the explicit authenticated connect path".into(),
         ));
     }
     let body = raw
@@ -389,8 +443,8 @@ fn parse_turn_udp(value: &str) -> Result<SocketAddr> {
 #[async_trait]
 impl DatagramPath for TurnUdpPath {
     fn route_ips(&self) -> Vec<std::net::Ipv4Addr> {
-        match self.socket.peer_addr().ok().map(|a| a.ip()) {
-            Some(std::net::IpAddr::V4(ip)) => vec![ip],
+        match self.server.ip() {
+            std::net::IpAddr::V4(ip) => vec![ip],
             _ => vec![],
         }
     }
@@ -407,7 +461,7 @@ impl DatagramPath for TurnUdpPath {
         // briefly descheduled must not let Refresh/CreatePermission/ChannelBind
         // lapse. Errors are ignored here; only `recv` reports a dead allocation.
         if let Ok(Some(control)) = self.poll_maintenance().await {
-            let _ = self.socket.send(control.as_slice()).await;
+            let _ = self.wire.send(control.as_slice()).await;
         }
         // Reuse one packet buffer per TURN allocation. The mutex also serializes the
         // worker's data/control-feedback sends, avoiding allocator churn while preserving
@@ -418,7 +472,7 @@ impl DatagramPath for TurnUdpPath {
         packet.extend_from_slice(&self.channel.to_be_bytes());
         packet.extend_from_slice(&(media_len as u16).to_be_bytes());
         rtp::encode_datagram_into(data, &mut packet)?;
-        self.socket.send(packet.as_slice()).await?;
+        self.wire.send(packet.as_slice()).await?;
         Ok(())
     }
     async fn recv(&self, buf: &mut [u8]) -> Result<usize> {
@@ -433,9 +487,11 @@ impl DatagramPath for TurnUdpPath {
                 (control, maintenance.deadline())
             };
             if let Some(control) = control {
-                self.socket.send(&control).await?;
+                self.wire.send(&control).await?;
             }
-            let n = match tokio::time::timeout_at(deadline, self.socket.recv(packet.as_mut_slice())).await {
+            let n = match tokio::time::timeout_at(deadline, self.wire.recv(packet.as_mut_slice()))
+                .await
+            {
                 Ok(result) => result?,
                 Err(_) => continue,
             };
@@ -469,15 +525,21 @@ impl DatagramPath for TurnUdpPath {
             &auth,
             vec![stun::attr_u32(stun::ATTR_LIFETIME, 0)],
         )?;
-        self.socket.send(&request).await?;
-        Ok(())
+        let sent = self.wire.send(&request).await;
+        if let TurnWire::Dtls(wire) = &self.wire {
+            wire.close().await;
+        }
+        sent.map(|_| ())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
 
     struct FakeTurn {
         credentials: TurnCredentials,
@@ -591,6 +653,111 @@ mod tests {
             refreshes,
             binds,
             task,
+        }
+    }
+
+    #[test]
+    fn credentials_debug_is_redacted() {
+        let c = TurnCredentials {
+            urls: vec!["turns:test.example".into()],
+            username: "secret-username".into(),
+            password: "secret-password".into(),
+        };
+        let printed = format!("{c:?}");
+        assert!(!printed.contains("secret"));
+        assert!(!printed.contains("test.example"));
+    }
+
+    /// Requires a dedicated local coturn test instance; never run against an
+    /// unknown service. Its relay must allow the ephemeral loopback echo peer.
+    #[tokio::test]
+    #[ignore = "needs a real coturn listener with a matching test certificate"]
+    async fn coturn_dtls_relays_both_directions() {
+        let url = std::env::var("TOTS_TEST_TURNS_URL").unwrap();
+        let ca = std::fs::read_to_string(std::env::var("TOTS_TEST_TURNS_CA").unwrap()).unwrap();
+        let credentials = TurnCredentials {
+            urls: vec![url.clone()],
+            username: std::env::var("TOTS_TEST_TURNS_USER").unwrap(),
+            password: std::env::var("TOTS_TEST_TURNS_PASSWORD").unwrap(),
+        };
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        // Conduct the actual DNS/IP-verified DTLS, credential exchange,
+        // Allocate/CreatePermission/ChannelBind, and UDP data path.
+        let path = TurnUdpPath::connect_dtls(&credentials, peer.local_addr().unwrap(), Some(&ca))
+            .await
+            .expect("DTLS TURN allocation");
+        assert!(path.name().starts_with("turns:"));
+
+        let mut outgoing = [0u8; 100];
+        outgoing[..5].copy_from_slice(b"TOTS\x01");
+        let mut packet = [0u8; 2048];
+        path.send(&outgoing).await.expect("DTLS TURN send");
+        let (size, relay) =
+            tokio::time::timeout(Duration::from_secs(3), peer.recv_from(&mut packet))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(rtp::decode(&packet[..size]), Some(outgoing.as_slice()));
+        peer.send_to(&packet[..size], relay).await.unwrap();
+        let size = tokio::time::timeout(Duration::from_secs(3), path.recv(&mut packet))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&packet[..size], &outgoing);
+        path.close().await.expect("DTLS TURN deallocation");
+
+        let bad = TurnUdpPath::connect_dtls(&credentials, peer.local_addr().unwrap(), None).await;
+        assert!(matches!(bad, Err(Error::Transport(ref message)) if message.contains("handshake")));
+
+        // With coturn's user-quota=27, startup must be concurrent and the
+        // server must reject allocation 28. Closing one should release quota.
+        let peer_addr = peer.local_addr().unwrap();
+        let mut startup = tokio::task::JoinSet::new();
+        for _ in 0..27 {
+            let credentials = credentials.clone();
+            let ca = ca.clone();
+            startup.spawn(async move {
+                TurnUdpPath::connect_dtls(&credentials, peer_addr, Some(&ca)).await
+            });
+        }
+        let mut paths = Vec::new();
+        while let Some(path) = startup.join_next().await {
+            paths.push(path.unwrap().expect("concurrent DTLS TURN allocation"));
+        }
+        assert_eq!(paths.len(), 27);
+        let full = TurnUdpPath::connect_dtls(&credentials, peer_addr, Some(&ca)).await;
+        assert!(matches!(full, Err(Error::Transport(ref message)) if message.contains("486")));
+
+        let mut relay_addrs = std::collections::HashSet::new();
+        for path in &paths {
+            path.send(&outgoing).await.expect("DTLS worker sends");
+            let (n, relay) =
+                tokio::time::timeout(Duration::from_secs(3), peer.recv_from(&mut packet))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert!(relay_addrs.insert(relay));
+            assert_eq!(rtp::decode(&packet[..n]), Some(outgoing.as_slice()));
+        }
+        paths.pop().unwrap().close().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match TurnUdpPath::connect_dtls(&credentials, peer_addr, Some(&ca)).await {
+                    Ok(path) => {
+                        path.close().await.unwrap();
+                        break;
+                    }
+                    Err(Error::Transport(ref message)) if message.contains("486") => {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    Err(error) => panic!("worker replacement: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("released allocation must admit a replacement");
+        for path in paths {
+            path.close().await.unwrap();
         }
     }
 

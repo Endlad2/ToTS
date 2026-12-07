@@ -50,6 +50,7 @@ pub mod vk;
 pub mod ya_docs;
 #[path = "../../../Providers/wb_chat.rs"]
 pub mod wb_chat;
+pub mod mine_turns;
 
 pub fn make_provider(name: &ProviderName) -> Result<Box<dyn Provider>> {
     match name {
@@ -61,6 +62,7 @@ pub fn make_provider(name: &ProviderName) -> Result<Box<dyn Provider>> {
         ProviderName::Max => Ok(Box::new(max::MaxProvider)),
         ProviderName::Telemost => Ok(Box::new(telemost::TelemostProvider)),
         ProviderName::WbChat => Ok(Box::new(wb_chat::WbChatProvider)),
+        ProviderName::MineTurns => Ok(Box::new(mine_turns::MineTurnsProvider)),
         ProviderName::Unknown => Err(Error::Provider("unknown provider".into())),
     }
 }
