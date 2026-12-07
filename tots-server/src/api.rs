@@ -1362,6 +1362,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn issues_workspace_config_from_a_guest_invitation() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::new_v4();
+        let data = json!({
+            "vk-workspace": {"call_links": ["https://calls.myteam.mail.ru/join/test-invite"]}
+        });
+        let Json(response) = create(
+            State(fixture.state.clone()),
+            HeaderMap::new(),
+            Json(CreateRequest {
+                provider: "vk-workspace".into(),
+                provider_data: data.clone(),
+                wb_chat_server_session: None,
+                password: "fixture-password".into(),
+                device_id: id,
+                valid_days: 30,
+            }),
+        )
+        .await
+        .unwrap();
+
+        let decoded = ConnectionConfig::decode_uri(&response.uri).unwrap();
+        assert_eq!(decoded.provider, ProviderName::Workspace);
+        assert_eq!(decoded.provider_data, data);
+        assert_eq!(fixture.state.db.get(id).await.unwrap().unwrap().provider, ProviderName::Workspace);
+        assert!(fixture.state.rooms.is_empty());
+    }
+
+    #[tokio::test]
     async fn changing_jazz_to_vk_removes_and_closes_the_old_bridge() {
         let fixture = Fixture::new().await;
         let id = Uuid::new_v4();
