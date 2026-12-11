@@ -3180,7 +3180,7 @@ dependencies = [
 
 [[package]]
 name = "tots-android"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3196,7 +3196,7 @@ dependencies = [
 
 [[package]]
 name = "tots-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3215,7 +3215,7 @@ dependencies = [
 
 [[package]]
 name = "tots-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3256,7 +3256,7 @@ dependencies = [
 
 [[package]]
 name = "tots-ios"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "tots-openwrt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "tokio",
@@ -3274,7 +3274,7 @@ dependencies = [
 
 [[package]]
 name = "tots-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",

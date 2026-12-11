@@ -1377,11 +1377,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn issues_workspace_config_from_a_guest_invitation() {
+    async fn issues_workspace_config_without_provider_settings() {
         let fixture = Fixture::new().await;
         let id = Uuid::new_v4();
         let data = json!({
-            "vk-workspace": {"call_links": ["https://calls.myteam.mail.ru/join/test-invite"]}
+            "vk-workspace": {}
         });
         let Json(response) = create(
             State(fixture.state.clone()),
