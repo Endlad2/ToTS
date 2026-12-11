@@ -43,13 +43,6 @@ fn validate_worker_request(cfg: &ConnectionConfig, workers: usize) -> Result<()>
             anyhow::bail!("--n {workers} exceeds mine-turns capacity {capacity}; provision another TURN credential (27 workers each)");
         }
     }
-    if let Some(data) = cfg.provider_data_for(ProviderName::Workspace) {
-        let capacity = tots_core::providers::workspace::worker_capacity(data)?;
-        if workers > capacity {
-            let per_link = tots_core::providers::workspace::workers_per_credential(data)?;
-            anyhow::bail!("--n {workers} exceeds vk-workspace capacity {capacity}; add another guest call link ({per_link} workers each)");
-        }
-    }
     if cfg.has_provider(ProviderName::Jazz) {
         let data = cfg
             .provider_data_for(ProviderName::Jazz)
@@ -330,6 +323,7 @@ impl WorkerManager {
         let mail_docs_target = target_count(&manager.slots, ProviderName::MailDocs);
         let cups_target = target_count(&manager.slots, ProviderName::Cups);
         let max_target = target_count(&manager.slots, ProviderName::Max);
+        let workspace_target = target_count(&manager.slots, ProviderName::Workspace);
         let telemost_target = target_count(&manager.slots, ProviderName::Telemost);
         info!(
             workers,
@@ -339,6 +333,7 @@ impl WorkerManager {
             workers_mail_docs_target = mail_docs_target,
             workers_cups_target = cups_target,
             workers_max_target = max_target,
+            workers_vk_workspace_target = workspace_target,
             workers_telemost_target = telemost_target,
             startup_parallelism = STARTUP_PARALLELISM,
             "worker supervisors launched"
@@ -519,6 +514,7 @@ impl WorkerManager {
         let mail_docs_target = target_count(&self.slots, ProviderName::MailDocs);
         let cups_target = target_count(&self.slots, ProviderName::Cups);
         let max_target = target_count(&self.slots, ProviderName::Max);
+        let workspace_target = target_count(&self.slots, ProviderName::Workspace);
         let telemost_target = target_count(&self.slots, ProviderName::Telemost);
         let mut cwnd_bytes = 0usize;
         let mut inflight_bytes = 0usize;
@@ -626,6 +622,7 @@ impl WorkerManager {
             workers_mail_docs_target = mail_docs_target,
             workers_cups_target = cups_target,
             workers_max_target = max_target,
+            workers_vk_workspace_target = workspace_target,
             workers_telemost_target = telemost_target,
             turn_credentials_seen = self.bootstraps.credential_count(),
             cwnd_bytes,
@@ -904,7 +901,7 @@ async fn connect_path(
     } else if provider_name == ProviderName::Workspace {
         // One guest join backs a whole worker cohort; joining per worker would
         // hammer the call service and invite a captcha.
-        bootstraps.workspace.acquire(&data).await?
+        bootstraps.workspace.acquire(worker_id).await?
     } else {
         provider.bootstrap(&data).await?
     };
@@ -934,27 +931,21 @@ async fn connect_path(
     };
     if let Some(path) = native_path {
         candidates.push(path);
-    } else if matches!(
-        provider_name,
-        ProviderName::MineTurns | ProviderName::Workspace
-    ) {
-        // Dedicated TURN provider: the worker's credential cohort owns one
-        // allocation per slot. Provider-issued credentials use the same layout.
-        match tots_core::providers::turn_workers::connect_worker(
-            &bootstrap,
-            worker_id,
-            SocketAddr::new(peer_ip, cfg.turn_port),
-        )
-        .await
-        {
-            Ok(path) => candidates.push(Arc::new(path)),
-            Err(error) => {
-                if provider_name == ProviderName::Workspace {
-                    bootstraps.workspace.invalidate().await;
-                }
-                return Err(error.into());
-            }
-        }
+    } else if provider_name == ProviderName::MineTurns {
+        let path = tots_core::providers::turn_workers::connect_worker(
+            &bootstrap, worker_id, SocketAddr::new(peer_ip, cfg.turn_port),
+        ).await?;
+        candidates.push(Arc::new(path));
+    } else if provider_name == ProviderName::Workspace {
+        let path = tots_core::providers::turn_workers::connect_worker(
+            &bootstrap, 0, SocketAddr::new(peer_ip, cfg.turn_port),
+        ).await?;
+        candidates.push(Arc::new(path));
+    } else if provider_name == ProviderName::Max {
+        let path = tots_core::providers::max::connect_worker(
+            &bootstrap, SocketAddr::new(peer_ip, cfg.turn_port),
+        ).await?;
+        candidates.push(Arc::new(path));
     } else {
         if !relay_only {
             match DirectUdpPath::connect(
@@ -1429,41 +1420,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn workspace_worker_limit_is_known_before_any_join() {
-        let data = serde_json::json!({"call_links": [
-            "https://calls.myteam.mail.ru/join/first-link",
-        ]});
-        let mut cfg = ConnectionConfig {
-            version: 1,
-            peer: "192.0.2.1".into(),
-            webrtc_port: 7800,
-            turn_port: 7801,
-            password: "dummy-tots-password".into(),
-            device_id: uuid::Uuid::nil(),
-            provider: ProviderName::Workspace,
-            provider_data: serde_json::json!({"vk-workspace": data}),
-            mtu: 1200,
-        };
-        // A live guest assignment accepts 20 simultaneous allocations, so the
-        // default capacity of one link is 20 workers, not the coturn 27.
-        validate_worker_request(&cfg, 20).unwrap();
-        assert!(validate_worker_request(&cfg, 21).is_err());
-        // A fallback link is provisioned because any worker may migrate to it.
-        cfg.provider = ProviderName::Vk;
-        cfg.provider_data["vk"] = serde_json::json!({"vk_call_links": ["test"]});
-        assert!(validate_worker_request(&cfg, 21).is_err());
-        cfg.provider_data["vk-workspace"]["call_links"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!("https://calls.myteam.mail.ru/join/second-link"));
-        validate_worker_request(&cfg, 40).unwrap();
-        // An operator can raise the cohort size for a relay with a larger quota.
-        cfg.provider_data["vk-workspace"]["workers_per_credential"] = serde_json::json!(30);
-        validate_worker_request(&cfg, 60).unwrap();
-        assert!(validate_worker_request(&cfg, 61).is_err());
-    }
-
-    #[test]
     fn mine_turns_worker_limit_applies_to_primary_and_fallback() {
         let data = serde_json::json!({"credentials": [
             {"url":"turns:relay.example.test:5349?transport=udp", "username":"test-one", "password":"dummy-only"}
@@ -1532,6 +1488,29 @@ mod tests {
         assert_eq!(orders.len(), 20);
         assert_eq!(orders.iter().filter(|order| order[0] == ProviderName::Vk).count(), 10);
         assert_eq!(orders.iter().filter(|order| order[0] == ProviderName::Jazz).count(), 10);
+        assert!(orders.iter().all(|order| order.len() == 2));
+    }
+
+    #[test]
+    fn workspace_and_max_split_fifty_workers_evenly() {
+        let cfg = ConnectionConfig {
+            version: 1,
+            peer: "127.0.0.1".into(),
+            webrtc_port: 1,
+            turn_port: 2,
+            password: "test-password".into(),
+            device_id: uuid::Uuid::new_v4(),
+            provider: ProviderName::Workspace,
+            provider_data: serde_json::json!({
+                "vk-workspace":{},
+                "max":{}
+            }),
+            mtu: 1200,
+        };
+        let orders = worker_provider_orders(&cfg, 50, Some(r#"{"vk-workspace":50,"max":50}"#)).unwrap();
+        assert_eq!(orders.len(), 50);
+        assert_eq!(orders.iter().filter(|order| order[0] == ProviderName::Workspace).count(), 25);
+        assert_eq!(orders.iter().filter(|order| order[0] == ProviderName::Max).count(), 25);
         assert!(orders.iter().all(|order| order.len() == 2));
     }
 

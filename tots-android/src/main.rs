@@ -94,6 +94,7 @@ fn config_from_args(a: &Args) -> Result<ConnectionConfig> {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
+        .with_ansi(false)
         .with_env_filter(
             tracing_subscriber::EnvFilter::from_default_env()
                 .add_directive("tots_android=info".parse()?),

@@ -1,7 +1,6 @@
 //! Live check of the `vk-workspace` provider.
 //!
 //! ```sh
-//! TOTS_WORKSPACE_LINK='https://calls.myteam.mail.ru/join/<code>' \
 //!   cargo run -p tots-core --example workspace_live
 //! ```
 //!
@@ -27,14 +26,7 @@ use uuid::Uuid;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let link = std::env::var("TOTS_WORKSPACE_LINK")?;
-    let data = serde_json::json!({ "call_links": [link] });
-    println!(
-        "capacity: {} worker slots ({} per credential)",
-        workspace::worker_capacity(&data)?,
-        workspace::workers_per_credential(&data)?
-    );
-
+    let data = serde_json::json!({});
     let provider = make_provider(&ProviderName::Workspace)?;
     let started = Instant::now();
     let bootstrap = provider.bootstrap(&data).await?;
@@ -54,10 +46,10 @@ async fn main() -> anyhow::Result<()> {
     // cache hit, not another guest join.
     let pool = workspace::WorkspacePool::default();
     let first = Instant::now();
-    let cached = pool.acquire(&data).await?;
+    let cached = pool.acquire(0).await?;
     let first_took = first.elapsed();
     let second = Instant::now();
-    let again = pool.acquire(&data).await?;
+    let again = pool.acquire(0).await?;
     println!(
         "pool: first acquire {:?}, second acquire {:?}, same credentials: {}",
         first_took,
@@ -101,7 +93,7 @@ async fn main() -> anyhow::Result<()> {
         password: "workspace-live-check-password".into(),
         device_id: Uuid::new_v4(),
         provider: ProviderName::Workspace,
-        provider_data: serde_json::json!({"vk-workspace": {"call_links": ["https://calls.myteam.mail.ru/join/x"]}}),
+        provider_data: serde_json::json!({"vk-workspace": {}}),
         mtu: 1200,
     };
     let crypto = PacketCrypto::derive(&config.password, config.device_id)?;

@@ -692,7 +692,15 @@ type Routes = parking_lot::Mutex<HashMap<(Uuid, u64), mpsc::Sender<Vec<u8>>>>;
 struct ClientLane {
     outbound: mpsc::Sender<Vec<u8>>,
     alive: Arc<AtomicBool>,
-    workers: usize,
+    workers: Arc<AtomicUsize>,
+}
+
+struct LaneLease(Arc<AtomicUsize>);
+
+impl Drop for LaneLease {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 struct SharedCall {
@@ -762,6 +770,7 @@ impl WbChatPool {
             }
         };
         let key = (device_id, session_id);
+        let (lane, lease) = assign_lane(&shared).await?;
         let (sender, receiver) = mpsc::channel(256);
         {
             let mut routes = shared.routes.lock();
@@ -770,17 +779,11 @@ impl WbChatPool {
             }
             routes.insert(key, sender);
         }
-        let lane = match assign_lane(&shared).await {
-            Ok(lane) => lane,
-            Err(error) => {
-                shared.routes.lock().remove(&key);
-                return Err(error);
-            }
-        };
         Ok(Arc::new(WorkerPath {
             shared,
             key,
             lane,
+            _lease: Some(lease),
             receiver: Mutex::new(receiver),
         }))
     }
@@ -788,7 +791,7 @@ impl WbChatPool {
 
 /// Pick the lane with the fewest workers, negotiating a new one when every
 /// existing lane is already at its worker budget.
-async fn assign_lane(shared: &Arc<SharedCall>) -> Result<mpsc::Sender<Vec<u8>>> {
+async fn assign_lane(shared: &Arc<SharedCall>) -> Result<(mpsc::Sender<Vec<u8>>, LaneLease)> {
     let mut lanes = shared.lanes.lock().await;
     let live: Vec<usize> = lanes
         .iter()
@@ -799,16 +802,17 @@ async fn assign_lane(shared: &Arc<SharedCall>) -> Result<mpsc::Sender<Vec<u8>>> 
     let least = live
         .iter()
         .copied()
-        .min_by_key(|index| lanes[*index].workers);
+        .min_by_key(|index| lanes[*index].workers.load(Ordering::Relaxed));
 
     let needs_lane = match least {
-        Some(index) => lanes[index].workers >= shared.workers_per_lane,
+        Some(index) => lanes[index].workers.load(Ordering::Relaxed) >= shared.workers_per_lane,
         None => true,
     };
     if !needs_lane || lanes.len() >= shared.max_lanes {
         let index = least.ok_or_else(|| transport("WB Chat has no usable media lane"))?;
-        lanes[index].workers += 1;
-        return Ok(lanes[index].outbound.clone());
+        let lane = &lanes[index];
+        lane.workers.fetch_add(1, Ordering::Relaxed);
+        return Ok((lane.outbound.clone(), LaneLease(lane.workers.clone())));
     }
 
     let id = u8::try_from(lanes.len()).map_err(|_| transport("WB Chat lane overflow"))?;
@@ -831,13 +835,14 @@ async fn assign_lane(shared: &Arc<SharedCall>) -> Result<mpsc::Sender<Vec<u8>>> 
         lane.run().await;
         guard.store(false, Ordering::Release);
     });
+    let workers = Arc::new(AtomicUsize::new(1));
     lanes.push(ClientLane {
         outbound: outbound.clone(),
         alive,
-        workers: 1,
+        workers: workers.clone(),
     });
     tracing::info!(lane = id, lanes = lanes.len(), "WB Chat media lane added");
-    Ok(outbound)
+    Ok((outbound, LaneLease(workers)))
 }
 
 async fn start_call(
@@ -984,6 +989,7 @@ async fn connect_client(accounts: Accounts) -> Result<Arc<dyn DatagramPath>> {
         shared,
         key: (Uuid::nil(), 0),
         lane,
+        _lease: None,
         receiver: Mutex::new(mpsc::channel(1).1),
     }))
 }
@@ -992,6 +998,7 @@ struct WorkerPath {
     shared: Arc<SharedCall>,
     key: (Uuid, u64),
     lane: mpsc::Sender<Vec<u8>>,
+    _lease: Option<LaneLease>,
     receiver: Mutex<mpsc::Receiver<Vec<u8>>>,
 }
 

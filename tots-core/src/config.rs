@@ -268,9 +268,7 @@ fn validate_provider(provider: ProviderName, data: &Value) -> Result<()> {
         ProviderName::WbChat => {
             crate::providers::wb_chat::accounts(data)?;
         }
-        ProviderName::Workspace => {
-            crate::providers::workspace::worker_capacity(data)?;
-        }
+        ProviderName::Workspace => {}
         ProviderName::MineTurns => {
             crate::providers::mine_turns::worker_capacity(data)?;
         }

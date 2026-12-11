@@ -68,7 +68,10 @@ impl MaxPool {
         *cached = Some(Cached {
             key,
             bootstrap: bootstrap.clone(),
-            expires_at: Instant::now() + ttl.saturating_sub(TURN_REFRESH_MARGIN).max(Duration::from_secs(30)),
+            expires_at: Instant::now()
+                + ttl
+                    .saturating_sub(TURN_REFRESH_MARGIN)
+                    .max(Duration::from_secs(30)),
             browser,
         });
         Ok(bootstrap)
@@ -150,27 +153,34 @@ impl Provider for MaxProvider {
         let group_id = group_id(&data)?;
         // The page owns the only MAX socket this account may have, so the
         // assignment is produced there and only the TURN data crosses over.
-        let assignment = assignment(&data).await?;
-        let turn = vec![TurnCredentials {
-            urls: assignment.urls.clone(),
-            username: assignment.username.clone(),
-            password: assignment.password.clone(),
-            ca_pem: None,
-        }];
-        let stun_urls = assignment.stun.clone();
+        let assignments = assignments(&data).await?;
+        let conversation_id = assignments[0].conversation_id.clone();
+        let stun_urls = assignments[0].stun.clone();
+        let turn = assignments
+            .into_iter()
+            .map(|assignment| TurnCredentials {
+                urls: assignment.urls,
+                username: assignment.username,
+                password: assignment.password,
+                ca_pem: None,
+            })
+            .collect();
         Ok(ProviderBootstrap {
             turn,
             stun_urls,
             signalling: json!({
                 "provider": "max",
                 "group_id": group_id,
-                "conversation_id": assignment.conversation_id,
+                "conversation_id": conversation_id,
             }),
             ..ProviderBootstrap::default()
         })
     }
 
-    async fn connect_native(&self, _data: &Value) -> Result<Option<std::sync::Arc<dyn crate::transport::DatagramPath>>> {
+    async fn connect_native(
+        &self,
+        _data: &Value,
+    ) -> Result<Option<std::sync::Arc<dyn crate::transport::DatagramPath>>> {
         Ok(None)
     }
 
@@ -182,18 +192,41 @@ impl Provider for MaxProvider {
 }
 
 /// TURN assignment from the page, or from the file the phone WebView writes.
-async fn assignment(data: &Value) -> Result<crate::providers::max_browser::Assignment> {
+async fn assignments(data: &Value) -> Result<Vec<crate::providers::max_browser::Assignment>> {
     let group = group_id(data)?;
-    if let Some(file) = turn_file() {
-        if let Some(assignment) = read_assignment(&file, &group).await {
+    let file = turn_file();
+    if cfg!(target_os = "android") {
+        let path =
+            file.ok_or_else(|| Error::Provider("Android MAX TURN file is missing".into()))?;
+        // VpnService starts the core while the app opens its authenticated WebView.
+        // Keep this shared bootstrap pending until the WebView publishes credentials.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+        loop {
+            if let Some(assignment) = read_assignments(&path, &group, true).await {
+                return Ok(assignment);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return read_assignments(&path, &group, false).await.ok_or_else(|| {
+                    Error::Provider(
+                        "MAX TURN assignment is not ready in the Android WebView".into(),
+                    )
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+    if let Some(file) = file {
+        if let Some(assignment) = read_assignments(&file, &group, false).await {
             return Ok(assignment);
         }
     }
     let profile = profile_dir()?;
-    let browser =
-        crate::providers::max_browser::Browser::open(&profile, &format!("https://web.max.ru/{group}"))
-            .await?;
-    browser.assignment(&group).await
+    let browser = crate::providers::max_browser::Browser::open(
+        &profile,
+        &format!("https://web.max.ru/{group}"),
+    )
+    .await?;
+    Ok(vec![browser.assignment(&group).await?])
 }
 
 /// `max-turn.json` written by the phone app: the hidden WebView runs the same
@@ -212,15 +245,27 @@ fn turn_file() -> Option<std::path::PathBuf> {
     Some(base.join(".la-lune").join("max-turn.json"))
 }
 
-async fn read_assignment(
+async fn read_assignments(
     path: &std::path::Path,
     group: &str,
-) -> Option<crate::providers::max_browser::Assignment> {
+    require_collection: bool,
+) -> Option<Vec<crate::providers::max_browser::Assignment>> {
     let raw = tokio::fs::read(path).await.ok()?;
     let value: Value = serde_json::from_slice(&raw).ok()?;
     if value.get("group_id").and_then(Value::as_str) != Some(group) {
         return None;
     }
+    if let Some(entries) = value.get("assignments").and_then(Value::as_array) {
+        let assignments: Vec<_> = entries.iter().filter_map(parse_assignment).collect();
+        return (!assignments.is_empty()).then_some(assignments);
+    }
+    if require_collection {
+        return None;
+    }
+    Some(vec![parse_assignment(&value)?])
+}
+
+fn parse_assignment(value: &Value) -> Option<crate::providers::max_browser::Assignment> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
     if value.get("expires_at").and_then(Value::as_i64).unwrap_or(0) <= now + 60 {
         return None;
@@ -245,7 +290,13 @@ async fn read_assignment(
         stun: value
             .get("stun")
             .and_then(Value::as_array)
-            .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
             .unwrap_or_default(),
         conversation_id: value
             .get("conversation_id")
@@ -271,6 +322,22 @@ fn profile_dir() -> Result<std::path::PathBuf> {
     Ok(base.join(".la-lune").join("max-browser"))
 }
 
+/// Try each grant before falling back to another provider. A quota refusal
+/// for one grant leaves the other grants in the same MAX call available.
+pub async fn connect_worker(
+    bootstrap: &ProviderBootstrap,
+    peer: std::net::SocketAddr,
+) -> Result<crate::transport::turn::TurnUdpPath> {
+    let mut last_error = Error::Provider("MAX supplied no TURN assignment".into());
+    for credentials in &bootstrap.turn {
+        match crate::transport::turn::TurnUdpPath::connect_issued(credentials, peer).await {
+            Ok(path) => return Ok(path),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
+}
+
 fn is_udp_turn_url(url: &str) -> bool {
     url.starts_with("turn:") && !url.to_ascii_lowercase().contains("transport=tcp")
 }
@@ -278,8 +345,11 @@ fn is_udp_turn_url(url: &str) -> bool {
 /// TURN usernames are `<unix-seconds>:<session>`, so the assignment's remaining
 /// lifetime is known without any extra request.
 fn turn_ttl(bootstrap: &ProviderBootstrap) -> Option<Duration> {
-    let username = bootstrap.turn.first()?.username.as_str();
-    let stamp: i64 = username.split(':').next()?.parse().ok()?;
+    let stamp = bootstrap
+        .turn
+        .iter()
+        .filter_map(|entry| entry.username.split(':').next()?.parse::<i64>().ok())
+        .min()?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
     if stamp <= now {
         return None;

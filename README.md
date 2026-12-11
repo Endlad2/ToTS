@@ -50,47 +50,29 @@ tots-client --config "$TOTS_URI" --n 30 --relay-only --probe-only --no-egress-pi
 
 ### Provider-issued TURN (VK WorkSpace)
 
-TURN is normally borrowed from the providers instead of hosted by the
-operator. `vk-workspace` joins a VK WorkSpace (VK Teams) guest call anonymously
-and uses the TURN assignment the call service hands out:
+VK WorkSpace obtains TURN credentials by opening a guest session, exchanging
+it for a call-service token and creating its own guest call. Select it with
+an empty provider object:
 
 ```json
 {
   "provider": "vk-workspace",
   "provider_data": {
-    "vk-workspace": {"call_links": ["https://calls.myteam.mail.ru/join/<invite-code>"]}
+    "vk-workspace": {}
   }
 }
 ```
 
-`call_links` accepts one to eight guest invitations (`links`, `join_link`,
-`call_link` and `url` are accepted as aliases). No VK account, cookie or token is
-involved: the client opens a guest session, exchanges it for a call-service
-token and joins the conversation as a guest. If VK answers the guest flow with a
-`error_code: 14` captcha, the bundled captcha solver opens the challenge page,
-solves its proof-of-work and answers the checkbox or slider before retrying the
-join, so an offline client can still bootstrap unattended.
+Workers open independent TURN allocations. The client obtains one assignment
+per cohort of 20 worker slots on demand and caches the assignment for six
+minutes. Older links carrying invitations are accepted for migration, with
+their VK WorkSpace fields ignored. The management API stores an empty object
+for new configurations.
 
-This path was verified end to end against a live guest invitation and a live
-ToTS server: the client joined, opened TURN allocations on
-`turn:90.156.236.120:19302`, and `curl` through the resulting tunnel returned the
-server's public address, including 5 MB and 20 MB downloads. Measured throughput
-was ~0.4–0.5 MB/s (~4 Mbit/s) — the public relay's capacity for this path. Run
-the client with `--egress-interface` (or an equivalent protected socket) once
-full-tunnel routes are installed, or the provider's own HTTPS bootstrap gets
-pulled into the tunnel.
-
-The worker layout is shared by every TURN source. Each worker owns its own TURN
-allocation, socket and ToTS session; one credential — a self-hosted credential
-or a provider assignment — backs a bounded cohort of workers. The cohort size is
-the relay's own quota, not a client constant: a live VK WorkSpace assignment
-accepts exactly **20** simultaneous allocations (the 21st is refused with
-`486 Allocation Quota Reached`), while the documented coturn deployment allows
-27. Raise or lower it per config with `"workers_per_credential": N` (1–64) when
-your relay differs. Add another guest link for `--n 40` and beyond. The client
-rejects an over-capacity request before connecting, including when the provider
-is only a fallback. A guest assignment is cached for a few minutes and refreshed
-in the background, so a 50-worker client performs two joins, not fifty.
+To launch 50 workers with an even preferred-provider split, include
+`"max": {}` alongside `"vk-workspace": {}` and pass
+`--n 50 --workers_percent '{"vk-workspace":50,"max":50}' --relay-only`.
+MAX still uses the local account and group binding.
 
 Credentials may be `turn:` (plain TURN/UDP) or `turns:` (TURN over DTLS).
 Provider assignments are plain UDP today; a private relay usually advertises

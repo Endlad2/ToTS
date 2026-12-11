@@ -835,7 +835,7 @@ fn normalize_provider_data(primary: ProviderName, value: Value) -> Result<Value,
     let keyed = ProviderName::ALL
         .iter()
         .any(|provider| object.contains_key(provider.as_str()));
-    let value = if keyed {
+    let mut value = if keyed {
         value
     } else {
         // Migration path for existing API clients using a flat provider object.
@@ -865,8 +865,10 @@ fn normalize_provider_data(primary: ProviderName, value: Value) -> Result<Value,
         tots_core::providers::mine_turns::worker_capacity(data).map_err(|error| error.to_string())?;
     }
     if let Some(data) = value.get("vk-workspace") {
-        tots_core::providers::workspace::worker_capacity(data)
-            .map_err(|error| error.to_string())?;
+        if !data.is_object() {
+            return Err("provider_data.vk-workspace must be an object".into());
+        }
+        value["vk-workspace"] = serde_json::json!({});
     }
     if let Some(data) = value.get("max") {
         // MAX keeps both the account and the group on the client, so a server
@@ -1296,6 +1298,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(keyed, direct);
+    }
+
+    #[test]
+    fn workspace_config_keeps_only_the_provider_marker() {
+        let data = normalize_provider_data(
+            ProviderName::Workspace,
+            json!({"vk-workspace":{"call_links":["legacy"]}, "max":{}}),
+        ).unwrap();
+        assert_eq!(data, json!({"vk-workspace":{}, "max":{}}));
+        assert_eq!(
+            normalize_provider_data(ProviderName::Workspace, json!({})).unwrap(),
+            json!({"vk-workspace":{}})
+        );
     }
 
     #[test]
