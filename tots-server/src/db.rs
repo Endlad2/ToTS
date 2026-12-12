@@ -59,7 +59,14 @@ impl Db {
         let p = self.path.clone();
         task::spawn_blocking(move || -> Result<Device> {
             let now = Utc::now();
-            let expires = now + Duration::days(days.clamp(1, 3650));
+            let expires = if days == 0 {
+                chrono::NaiveDate::from_ymd_opt(9999, 12, 31)
+                    .and_then(|date| date.and_hms_opt(23, 59, 59))
+                    .expect("valid permanent expiration sentinel")
+                    .and_utc()
+            } else {
+                now + Duration::days(days.clamp(1, 3650))
+            };
             let c = Self::conn(&p)?;
             let provider_s = provider.as_str();
             c.execute(
@@ -181,5 +188,37 @@ impl Db {
             })
             .collect())
     }
+}
 
+#[cfg(test)]
+mod expiry_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn zero_days_is_permanent() {
+        let path = std::env::temp_dir().join(format!("tots-expiry-{}.sqlite3", Uuid::new_v4()));
+        let db = Db::open(&path).await.unwrap();
+        let data = serde_json::json!({});
+        let provider = ProviderName::parse("telemost").unwrap();
+        let permanent = db
+            .upsert(
+                Uuid::new_v4(),
+                "test-password".into(),
+                provider,
+                data.clone(),
+                0,
+            )
+            .await
+            .unwrap();
+        let finite = db
+            .upsert(Uuid::new_v4(), "test-password".into(), provider, data, 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            permanent.expires_at.to_rfc3339(),
+            "9999-12-31T23:59:59+00:00"
+        );
+        assert!(finite.expires_at < Utc::now() + Duration::days(2));
+        std::fs::remove_file(path).unwrap();
+    }
 }
