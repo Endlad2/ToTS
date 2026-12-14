@@ -1,3 +1,286 @@
+ENDLAD LICENSE 1.0
+Version 1.0 — December 2026
+License identifier: LicenseRef-Endlad-1.0
+Canonical repository: https://github.com/Endlad2/ToTS
+
+TERMS AND CONDITIONS FOR USE, REPRODUCTION, MODIFICATION AND DISTRIBUTION
+
+This is an independent, source-available license inspired by the Apache
+License, Version 2.0. It is not the Apache License, is not endorsed by the
+Apache Software Foundation, and is not an OSI-approved open-source license.
+Permission is granted only on the following terms.
+
+1. DEFINITIONS AND SCOPE
+
+"Licensor" means Endlad (the maintainer of the canonical repository) and
+each copyright holder to the extent that holder has authorized licensing
+of its material under these terms.
+
+"Covered Material" means the copyright-protected ToTS code, documentation
+and other material that the Licensor has authority to license and offers
+under this License, in source or object form, including protected portions
+and adaptations of that material. Source is the preferred form for making
+modifications; object form includes compiled, translated, generated,
+obfuscated and otherwise transformed representations.
+
+"Contributor" means a copyright holder whose contribution is validly
+submitted and accepted under this License. "You" means an individual or
+legal entity exercising permissions under this License, including through
+agents acting on its behalf. A legal entity includes entities it controls,
+is controlled by, or is under common control with, to the extent permitted
+by law. Control means the ability to direct management or policy, whether
+by ownership, contract or otherwise.
+
+"Derivative" means material derived from or incorporating copyright-
+protected expression from Covered Material, whether modified or not.
+Independent implementations that do not copy such expression, abstract
+ideas, functionality, protocol specifications as such, and independently
+developed interoperable components are not made Derivatives merely by
+compatibility or communication with ToTS.
+
+"Restricted List" means the UTF-8 file illegal.lst published at the root
+of the canonical repository on its public main branch:
+https://github.com/Endlad2/ToTS/blob/main/illegal.lst
+Each nonempty, non-comment line identifies a restricted project or service.
+A line beginning with # is a comment. Names identify the actual projects
+or services intended, not unrelated entities merely sharing a name.
+
+"Restricted Project" means an identified project or service and any of
+its forks, mirrors, renamed or rebranded versions, successors, continuations,
+or other projects that incorporate, adapt, or reuse any part of its code,
+directly or through intermediaries. It also includes deployments, products
+and hosted services operating or materially incorporating that project or
+its derivatives. A common independently sourced dependency, independently
+written code, or mere interoperability does not by itself establish such
+a relationship. Inclusion in the list is a licensing designation, not a
+finding or allegation of unlawful conduct.
+
+2. CONDITIONAL COPYRIGHT GRANT
+
+Subject to continuing compliance with this License, each Licensor grants
+You, solely to the extent of its rights, a worldwide, non-exclusive,
+royalty-free license to use, reproduce, modify, prepare Derivatives,
+publicly display or perform, and distribute Covered Material in source or
+object form, for commercial or noncommercial purposes, except as expressly
+restricted below. You may license Your own original additions separately,
+but may not remove, override or purport to sublicense Covered Material
+on terms inconsistent with this License. Recipients obtain permission for
+Covered Material directly under these terms, not under broader rights
+purportedly granted by an intermediary.
+
+The grant is continuing only while its conditions are met and is subject
+to the prospective list-update mechanism in Section 6 and termination
+in Section 8. All rights not expressly granted are reserved.
+
+3. PATENT GRANT
+
+Subject to the same conditions, each Contributor grants You a worldwide,
+non-exclusive, royalty-free patent license to make, have made, use,
+offer for sale, sell, import and otherwise transfer Covered Material,
+limited to claims that the Contributor can license and that are
+necessarily infringed by its contribution alone or by its combination
+with the Work to which the contribution was submitted. If You initiate
+patent litigation, including a cross-claim or counterclaim, asserting
+that Covered Material or an incorporated contribution infringes a patent,
+the patent licenses granted to You hereunder for that material terminate
+on filing, to the extent permitted by law.
+
+4. REDISTRIBUTION AND ATTRIBUTION
+
+As conditions of any permitted redistribution:
+
+(a) Deliver a complete, unmodified copy of this LICENSE and of the
+    applicable illegal.lst with all source distributions, including
+    forks, archives, partial source distributions containing Covered
+    Material and source bundles delivered with binaries. Preserve these
+    files under their original names at the source package root.
+    Supply both files with object distributions as readable accompanying
+    documents or, where technically necessary, through a clearly
+    identified accompanying documentation location accessible to recipients.
+(b) Keep copyright, patent, trademark, attribution, and applicable
+    third-party license notices, including the relevant NOTICE material.
+    Mark modified files prominently as changed; provide an accessible
+    modification record where individual notices are impractical.
+(c) Do not misrepresent the origin, ownership, license, or modification
+    history of Covered Material, or convey broader permissions for it.
+    Additional terms for Your own material must not cancel these conditions.
+(d) Include the current publicly available Restricted List at the time
+    of redistribution (or a more recent authorized version). Make the
+    canonical list location and prospective update rule available to
+    recipients. A bundled copy is not authority to ignore later updates.
+(e) Do not distribute to or for a Restricted Project where You know or
+    reasonably should know that such distribution facilitates a use
+    prohibited by Section 5.
+
+5. RESTRICTED USE AND ANTI-CIRCUMVENTION
+
+No permission under this License extends to copying, incorporating,
+modifying, compiling, linking Covered Material into, distributing,
+deploying, hosting, operating, maintaining, or otherwise exploiting
+Covered Material for, within, or on behalf of a Restricted Project,
+whether directly or indirectly, as a library, module, plugin, dependency,
+sidecar, subprocess, remote component, white-label product, or service.
+The prohibition applies equally to fragments and Derivatives of Covered
+Material and to commercial, free, internal and public deployments.
+
+You may not knowingly procure, authorize, commission, supply, or
+materially facilitate a prohibited use through another party, contractor,
+affiliate, intermediary, separate repository, proxy service, API or
+other arrangement designed to achieve what You may not do directly.
+
+You may not modify, translate, refactor, rewrite, obfuscate, minify,
+rearrange, rename, split, merge, wrap, regenerate, remove attribution
+from, or otherwise transform Covered Material for the purpose of
+concealing its origin, defeating these restrictions, evading a valid
+copyright claim or lawful DMCA enforcement, or disguising continued use
+of protected expression. Such transformations do not create a license
+or erase obligations. This does not prohibit ordinary compliant
+modifications, legitimate independent development, lawful defenses,
+good-faith counter-notices, or other nonwaivable legal rights.
+
+A person who has accepted or exercises rights under this License may
+not knowingly access, use or operate a Restricted Project's service
+that incorporates Covered Material in violation of this License, after
+actual notice or reliable knowledge of that unauthorized incorporation.
+This condition does not purport to bind a mere end user who has not
+accepted this License or exercised rights under it, or to make ordinary
+service consumption automatically copyright infringement. Liability of
+any such person is determined by applicable law and any valid agreement.
+
+6. PUBLIC LIST UPDATES AND SEVEN-DAY TRANSITION
+
+The Licensor may add, clarify or remove entries in illegal.lst by
+publishing an authorized change in the canonical repository's public
+main branch. The version-controlled publication is the authoritative
+record; an unpublished change, private message, third-party mirror,
+backdated commit timestamp or unauthorized edit is not sufficient.
+Publication time means the actual time the change first becomes
+publicly accessible at that location, measured in UTC.
+
+By accepting the conditional grant, You agree to monitor the canonical
+list at reasonable intervals and before distribution or new deployment.
+Where lawful, a newly added or materially broadened restriction becomes
+binding on an otherwise compliant existing use 168 hours (seven
+consecutive 24-hour periods) after public publication. The period is
+for transition and removal only. No new prohibited integration,
+deployment, release, distribution or expansion may be initiated after
+publication. A use already prohibited before the update receives no
+new grace period. The initial list accompanying this License applies
+immediately to new grants.
+
+Before the 168-hour period expires You must cease the affected use,
+remove Covered Material and its Derivatives from active affected source
+trees, builds, packages, deployments and distribution channels under
+Your control, and stop supplying affected copies. Disable affected
+services or replace the material with a lawfully independent
+implementation if removal cannot be completed in time. Notify affected
+downstream recipients when reasonably practicable and stop further
+distribution. Inaccessible disaster-recovery or legally required archival
+copies may be retained solely for that purpose, without restoration
+for prohibited use. Nothing requires destruction of evidence, unlawful
+access to another party's systems, or removal of independently licensed
+material.
+
+Removal of an entry operates prospectively when published; it does not
+automatically reinstate a previously terminated grant or erase past
+breaches. If applicable law requires affirmative notice, assent, or
+other procedures for a list update, those requirements govern and the
+restriction takes effect only to the extent validly incorporated.
+The Licensor may provide additional notice without making it a
+prerequisite where public publication is legally sufficient.
+
+7. CONTRIBUTIONS AND TRADEMARKS
+
+Unless explicitly agreed otherwise, a contribution intentionally
+submitted for inclusion after adoption of this License is offered under
+these terms by a person authorized to grant them. No copyright
+assignment is implied. A contribution previously made under another
+license is not automatically relicensed without the necessary rights
+or authorization. You must not submit third-party material in violation
+of its terms. This License grants no trademark, service mark, trade
+name, or endorsement rights, except reasonable factual attribution.
+
+8. TERMINATION AND REMEDIES
+
+Permissions under this License terminate automatically upon material
+violation of a condition of the grant, including prohibited use after
+any applicable transition period, to the extent permitted by law.
+After termination You must stop exercising the terminated permissions.
+Cessation or removal does not automatically reinstate permissions;
+reinstatement requires written authorization from the relevant
+rightsholder, except where mandatory law provides otherwise. Termination
+does not terminate independent rights under other valid licenses or
+the grants of independently compliant downstream recipients.
+
+The relevant rightsholders reserve remedies available under applicable
+law, including injunctive relief, damages and valid copyright
+notice-and-takedown procedures where the legal prerequisites are met.
+A breach does not by itself establish that every remedy is available.
+No provision waives statutory exceptions, lawful counter-notices, or
+good-faith challenges to a claim. Attribution, accrued liability,
+disclaimers, and provisions needed to interpret or enforce this License
+survive termination to the extent applicable.
+
+9. DISCLAIMER OF WARRANTY
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, COVERED MATERIAL IS PROVIDED
+"AS IS", WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING TITLE, NON-INFRINGEMENT, MERCHANTABILITY AND FITNESS
+FOR A PARTICULAR PURPOSE. YOU ARE RESPONSIBLE FOR ASSESSING ITS
+SUITABILITY AND THE RISKS OF ITS USE AND DISTRIBUTION.
+
+10. LIMITATION OF LIABILITY AND ADDITIONAL OBLIGATIONS
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, NO LICENSOR OR CONTRIBUTOR
+IS LIABLE UNDER THIS LICENSE FOR DIRECT, INDIRECT, SPECIAL, INCIDENTAL
+OR CONSEQUENTIAL DAMAGES ARISING FROM USE OR INABILITY TO USE COVERED
+MATERIAL, EVEN IF ADVISED OF THEIR POSSIBILITY. THIS DOES NOT EXCLUDE
+LIABILITY THAT CANNOT LAWFULLY BE EXCLUDED.
+
+You may offer paid support, warranties, indemnities or other obligations
+only on Your own behalf and responsibility. To the extent lawful, You
+must indemnify and hold Contributors harmless from claims arising from
+obligations You voluntarily assume on their behalf without authorization.
+
+11. PRIOR GRANTS, THIRD-PARTY MATERIAL AND INTERPRETATION
+
+This License is the intended new grant for ToTS material that the
+Licensor is authorized to offer under it, beginning with its adoption
+in the canonical repository. The restrictions do not retroactively
+revoke rights already granted under Apache-2.0 or any other valid license.
+Recipients who independently possess valid Apache-2.0 or other rights
+may continue to exercise those rights according to their terms.
+Third-party material, including the MIT-licensed Providers/jazz-session
+library and the separately licensed olcRTC-derived material identified
+in NOTICE, remains subject to its applicable license and notices.
+No provision claims exclusive ownership of such material or restricts
+rights independently granted by its owners. Where contributor consent
+is necessary and has not been obtained, the earlier license continues
+to govern that contributor's material to the extent required.
+
+References to Apache-2.0 in preexisting package metadata and notices
+are historical or apply to independently Apache-licensed material;
+they do not expand this new conditional grant. However, no such
+interpretation overrides an actual independent license from a
+rightsholder. The original Apache-2.0 text is reproduced in the appendix
+to preserve applicable prior license terms, not to offer a new
+alternative grant of Endlad-only material released under these terms.
+
+A restriction is enforceable only to the extent permitted by applicable
+law. If any provision is invalid or unenforceable, it is limited or
+severed to the minimum extent necessary, and the remaining provisions
+continue in effect. Nothing in this License limits statutory rights
+that cannot be waived, or prohibits acts that need no permission under
+applicable law. A separate written permission from the relevant
+rightsholders may authorize an otherwise restricted use. Failure to
+enforce a provision in one instance does not waive future enforcement.
+
+END OF ENDLAD LICENSE 1.0
+
+APPENDIX — HISTORICAL APACHE LICENSE, VERSION 2.0
+The text below is preserved for material and rights governed by that
+license, as described in Section 11. It is not a new alternative grant.
+
 Apache License
                         Version 2.0, January 2004
                      http://www.apache.org/licenses/
