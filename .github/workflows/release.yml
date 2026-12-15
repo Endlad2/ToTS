@@ -31,6 +31,7 @@ jobs:
           cp scripts/setup-network.sh dist/
           cp systemd/tots-server.service dist/
           cp tots-server/config.example.env dist/
+          cp LICENSE NOTICE illegal.lst dist/
           tar -C dist -czf tots-server-x86_64-unknown-linux-gnu.tar.gz .
 
       - uses: actions/upload-artifact@v4
@@ -57,7 +58,7 @@ jobs:
           test "$(uname -m)" = "x86_64"
           mkdir -p dist-linux-client
           cp target/release/tots-client dist-linux-client/
-          cp LICENSE NOTICE dist-linux-client/
+          cp LICENSE NOTICE illegal.lst dist-linux-client/
           cat > dist-linux-client/README-LINUX.txt <<'EOF'
           ToTS Linux client
           =================
@@ -105,7 +106,7 @@ jobs:
           esac
           mkdir -p dist-macos-client
           cp target/release/tots-client dist-macos-client/
-          cp LICENSE NOTICE dist-macos-client/
+          cp LICENSE NOTICE illegal.lst dist-macos-client/
           cat > dist-macos-client/README-MACOS.txt <<'EOF'
           ToTS macOS client
           =================
@@ -153,6 +154,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Path "dist-win" -Force | Out-Null
           Copy-Item "target\release\tots-client.exe" "dist-win\tots-client.exe"
+          Copy-Item -Path @("LICENSE", "NOTICE", "illegal.lst") -Destination "dist-win"
           Copy-Item ".wintun\wintun\bin\amd64\wintun.dll" "dist-win\wintun.dll"
           if (Test-Path ".wintun\wintun\LICENSE.txt") {
             Copy-Item ".wintun\wintun\LICENSE.txt" "dist-win\WINTUN-LICENSE.txt"
@@ -245,7 +247,7 @@ jobs:
             mkdir -p "dist-android/jniLibs/$ABI"
             cp "android-libs/$ABI/libtots-$ABI.so" "dist-android/jniLibs/$ABI/libtots.so"
           done
-          cp LICENSE NOTICE dist-android/
+          cp LICENSE NOTICE illegal.lst dist-android/
           cp Providers/jazz-session/LICENSE dist-android/JAZZ-SESSION-LICENSE
           cat > dist-android/README-ANDROID.txt <<'EOF'
           ToTS Android client
@@ -347,6 +349,11 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Verify license files in release archives
+        env:
+          MACOS_PACKAGE: ${{ needs.macos-client.result }}
+        run: python3 scripts/check-release-licenses.py release-assets
 
       - name: Create timestamp tag
         id: release_tag

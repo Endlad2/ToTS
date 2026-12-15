@@ -32,6 +32,7 @@ install -m 0755 "$ROOT/openwrt/tots-openwrt.init" "$DIST/root/etc/init.d/tots-op
 install -m 0644 "$ROOT/openwrt/tots.config" "$DIST/root/etc/config/tots"
 install -m 0644 "$ROOT/LICENSE" "$DIST/root/usr/share/licenses/tots-openwrt/LICENSE"
 install -m 0644 "$ROOT/NOTICE" "$DIST/root/usr/share/licenses/tots-openwrt/NOTICE"
+install -m 0644 "$ROOT/illegal.lst" "$DIST/root/usr/share/licenses/tots-openwrt/illegal.lst"
 cp "$ROOT/openwrt/README-OPENWRT.txt" "$DIST/README-OPENWRT.txt"
 install -m 0644 "$ROOT/openwrt/README-OPENWRT.txt" "$DIST/root/usr/share/doc/tots-openwrt/README-OPENWRT.txt"
 
