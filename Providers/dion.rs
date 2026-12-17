@@ -1,132 +1,41 @@
-//! Dion provider for ToTS
+//! Dion transport provider.
+//!
+//! The provider only obtains TURN credentials from the user's own Dion
+//! account and hands them over; the TURN session itself is established by the
+//! regular tunnel logic.
+//!
+//! Two sources are supported:
+//!
+//! 1. The allocation was prepared before the tunnel started - the login
+//!    happened in the app (LaLune on Android) or in the `dion-auth` helper
+//!    (desktop) - and was written to a JSON file. The path is taken from
+//!    `TOTS_DION_TURN_FILE` and the file uses the shared `assignments` layout.
+//! 2. A stored OAuth session (`TOTS_DION_SESSION_FILE`) is used to ask Dion
+//!    for a fresh allocation when the tunnel starts.
 
-use crate::{config::ProviderName, Error, Result};
+use crate::providers::{Provider, ProviderBootstrap};
+use crate::transport::turn::TurnCredentials;
+use crate::{Error, Result};
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
+use dion_session::{DionClient, DionSession};
 use serde_json::Value;
-use tots_core::providers::{Provider, ProviderBootstrap};
-use tots_core::transport::turn::TurnCredentials;
+use std::path::{Path, PathBuf};
 
-/// Dion provider configuration
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DionProviderConfig {
-    pub authorization_id: Option<String>,
-    pub token: Option<String>,
-    pub expires_at: Option<i64>,
-    pub region: Option<String>,
-    pub use_srtp: bool,
-    pub custom_turn_server: Option<String>,
-}
+/// Environment variable with the path of the prepared TURN allocation.
+const TURN_FILE_ENV: &str = "TOTS_DION_TURN_FILE";
 
-impl Default for DionProviderConfig {
-    fn default() -> Self {
-        Self {
-            authorization_id: None,
-            token: None,
-            expires_at: None,
-            region: None,
-            use_srtp: false,
-            custom_turn_server: None,
-        }
-    }
-}
+/// Environment variable with the path of the stored OAuth session.
+const SESSION_FILE_ENV: &str = "TOTS_DION_SESSION_FILE";
 
-/// Dion TURN credentials response
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct DionTurnResponse {
-    turn_servers: Vec<DionTurnServer>,
-    quota_key: Option<String>,
-    refresh_after: Option<i64>,
-}
+/// Dion hands out credentials that may be shared by a few workers.
+const WORKERS_PER_CREDENTIAL: usize = 27;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct DionTurnServer {
-    address: String,
-    addresses: Option<Vec<String>>,
-    username: String,
-    password: String,
-    region: Option<String>,
-    transport: Option<String>,
-}
+/// Public relay used when Dion does not provide a STUN server.
+const DEFAULT_STUN: &str = "stun:stun.l.google.com:19302";
 
-/// Dion provider
+/// Provider that obtains TURN credentials from a Dion account.
 pub struct DionProvider {
-    http_client: reqwest::Client,
-    base_url: String,
-}
-
-impl DionProvider {
-    pub fn new() -> Self {
-        Self {
-            http_client: reqwest::Client::new(),
-            base_url: "https://api.dion.ru".to_string(),
-        }
-    }
-
-    async fn get_turn_credentials(
-        &self,
-        token: &str,
-        authorization_id: &str,
-        peer: &str,
-        region: Option<&str>,
-        use_srtp: bool,
-    ) -> Result<TurnCredentials> {
-        #[derive(Serialize)]
-        struct TurnRequest {
-            authorization_id: String,
-            peer: String,
-            region: Option<String>,
-            use_srtp: bool,
-        }
-
-        let request = TurnRequest {
-            authorization_id: authorization_id.to_string(),
-            peer: peer.to_string(),
-            region: region.map(|s| s.to_string()),
-            use_srtp,
-        };
-
-        let response = self.http_client
-            .post(&format!("{}/v1/turn/allocate", self.base_url))
-            .bearer_auth(token)
-            .json(&request)
-            .send()
-            .await
-            .map_err(Error::Provider)?;
-
-        if response.status() == 401 {
-            return Err(Error::Provider("Dion authentication expired".into()));
-        }
-        if response.status() == 429 {
-            return Err(Error::Provider("Dion quota exceeded".into()));
-        }
-
-        let response = response.error_for_status().map_err(Error::Provider)?;
-        let turn_resp: DionTurnResponse = response.json().await.map_err(Error::Provider)?;
-
-        if turn_resp.turn_servers.is_empty() {
-            return Err(Error::Provider("No TURN servers available from Dion".into()));
-        }
-
-        let server = &turn_resp.turn_servers[0];
-        let transport = server.transport.as_deref().unwrap_or("udp");
-
-        let mut urls = Vec::new();
-        for addr in server.addresses.as_ref().unwrap_or(&vec![server.address.clone()]) {
-            let scheme = match transport {
-                "tcp" => "turns",
-                "tls" => "turns",
-                _ => "turn",
-            };
-            urls.push(format!("{}://{}", scheme, addr));
-        }
-
-        Ok(TurnCredentials {
-            urls,
-            username: server.username.clone(),
-            password: server.password.clone(),
-        })
-    }
+    client: DionClient,
 }
 
 impl Default for DionProvider {
@@ -135,33 +44,104 @@ impl Default for DionProvider {
     }
 }
 
+impl DionProvider {
+    /// Creates a provider that talks to the public Dion API.
+    pub fn new() -> Self {
+        Self {
+            client: DionClient::new(),
+        }
+    }
+
+    /// Path of the allocation prepared before the tunnel started.
+    fn prepared_turn_file() -> Option<PathBuf> {
+        std::env::var_os(TURN_FILE_ENV)
+            .map(PathBuf::from)
+            .filter(|path| !path.as_os_str().is_empty())
+    }
+
+    /// Path of the stored OAuth session.
+    fn session_file() -> PathBuf {
+        std::env::var_os(SESSION_FILE_ENV)
+            .map(PathBuf::from)
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(dion_session::default_session_path)
+    }
+
+    /// Reads the allocation that was prepared before the tunnel started.
+    fn prepared_credentials(path: &Path) -> Result<Vec<TurnCredentials>> {
+        let allocations = dion_session::read_turn_allocations(path)
+            .map_err(|error| Error::Provider(format!("Dion: {error}")))?;
+        Ok(allocations
+            .into_iter()
+            .filter(|allocation| !allocation.is_expired())
+            .map(|allocation| TurnCredentials {
+                urls: allocation.urls,
+                username: allocation.username,
+                password: allocation.password,
+                ca_pem: None,
+            })
+            .collect())
+    }
+
+    /// Asks Dion for an allocation using the stored session.
+    async fn allocated_credentials(
+        &self,
+        peer: &str,
+        use_srtp: bool,
+    ) -> Result<Vec<TurnCredentials>> {
+        let session = dion_session::load_session(&Self::session_file())
+            .map_err(|error| Error::Provider(format!("Dion: {error}")))?;
+        if !session.is_valid() {
+            return Err(Error::Provider("Dion: session expired".into()));
+        }
+        let allocation = self
+            .client
+            .allocate_turn(&session, peer, use_srtp)
+            .await
+            .map_err(|error| Error::Provider(format!("Dion: {error}")))?;
+        Ok(vec![TurnCredentials {
+            urls: allocation.urls,
+            username: allocation.username,
+            password: allocation.password,
+            ca_pem: None,
+        }])
+    }
+}
+
 #[async_trait]
 impl Provider for DionProvider {
     async fn bootstrap(&self, data: &Value) -> Result<ProviderBootstrap> {
-        let config: DionProviderConfig = serde_json::from_value(data.clone())
-            .map_err(|e| Error::Provider(format!("Invalid Dion config: {}", e)))?;
+        let peer = data
+            .get("peer")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let use_srtp = data
+            .get("use_srtp")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
 
-        let token = config.token.ok_or_else(|| Error::Provider("Dion: not authenticated".into()))?;
-        let auth_id = config.authorization_id.ok_or_else(|| Error::Provider("Dion: no authorization ID".into()))?;
-        let peer = data.get("peer").and_then(|v| v.as_str()).unwrap_or("");
-
-        let creds = self.get_turn_credentials(
-            &token,
-            &auth_id,
-            peer,
-            config.region.as_deref(),
-            config.use_srtp,
-        ).await?;
+        let turn = match Self::prepared_turn_file() {
+            Some(path) => {
+                let prepared = Self::prepared_credentials(&path)?;
+                if prepared.is_empty() {
+                    return Err(Error::Provider("Dion: allocation expired".into()));
+                }
+                prepared
+            }
+            None => self.allocated_credentials(&peer, use_srtp).await?,
+        };
 
         Ok(ProviderBootstrap {
-            turn: vec![creds],
-            stun_urls: vec!["stun:stun.l.google.com:19302".to_string()],
+            turn,
+            stun_urls: vec![DEFAULT_STUN.to_owned()],
             signalling: Value::Null,
-            workers_per_credential: 27,
+            workers_per_credential: WORKERS_PER_CREDENTIAL,
         })
     }
+}
 
-    async fn cleanup(&self, _data: &Value, _bootstrap: &ProviderBootstrap) -> Result<()> {
-        Ok(())
-    }
+/// Kept for the API symmetry with the other providers.
+pub fn session_is_valid(session: &DionSession) -> bool {
+    session.is_valid()
 }

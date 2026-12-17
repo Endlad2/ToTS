@@ -33,6 +33,7 @@ url.workspace = true
 uuid.workspace = true
 yawc.workspace = true
 argon2 = "0.5"
+dion-session = { path = "../Providers/dion-session" }
 jazz-session = { path = "../Providers/jazz-session" }
 wb-chat = { path = "../Providers/wb-chat" }
 mine-turns = { path = "../Providers/mine-turns" }

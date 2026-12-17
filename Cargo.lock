@@ -834,6 +834,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dion-session"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3224,6 +3235,7 @@ dependencies = [
  "bytes",
  "chacha20poly1305",
  "crc32fast",
+ "dion-session",
  "dtls",
  "flate2",
  "futures-util",

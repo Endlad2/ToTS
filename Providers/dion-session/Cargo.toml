@@ -2,29 +2,14 @@
 name = "dion-session"
 version = "0.1.0"
 edition = "2021"
-description = "Dion session management for obtaining TURN credentials"
+rust-version = "1.89"
+description = "Dion session and TURN credential client for ToTS"
 license = "Apache-2.0"
+repository = "https://github.com/Endlad2/ToTS"
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-reqwest = { version = "0.12", features = ["json", "rustls-tls", "cookies"] }
-tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "time", "fs"] }
-async-trait = "0.1"
-uuid = { version = "1.0", features = ["serde", "v4"] }
-thiserror = "1.0"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
 tracing = "0.1"
-url = "2.0"
-
-# For desktop: Playwright-based browser automation
-#[cfg(feature = "playwright")]
-headless_chrome = { version = "0.11", optional = true }
-
-# For mobile: use platform WebView (handled by LaLune)
-#[cfg(feature = "mobile")]
-android_webview = { version = "0.1", optional = true }
-
-[features]
-default = []
-playwright = ["headless_chrome"]
-mobile = []

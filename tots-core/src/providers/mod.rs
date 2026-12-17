@@ -89,7 +89,7 @@ pub fn make_provider(name: &ProviderName) -> Result<Box<dyn Provider>> {
         ProviderName::WbChat => Ok(Box::new(wb_chat::WbChatProvider)),
         ProviderName::Workspace => Ok(Box::new(workspace::WorkspaceProvider)),
         ProviderName::MineTurns => Ok(Box::new(mine_turns::MineTurnsProvider)),
-        ProviderName::Dion => Ok(Box::new(dion::DionProvider)),
+        ProviderName::Dion => Ok(Box::new(dion::DionProvider::new())),
         ProviderName::Unknown => Err(Error::Provider("unknown provider".into())),
     }
 }
