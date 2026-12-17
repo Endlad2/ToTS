@@ -61,6 +61,10 @@ fn validate_worker_request(cfg: &ConnectionConfig, workers: usize) -> Result<()>
             anyhow::bail!("--n {workers} needs {workers} provisioned Cups worker rooms because any worker may fail over to Cups; config has {rooms}. Create the config with provider_data.cups.worker_count={workers}");
         }
     }
+    // Dion has no per-worker capacity limits (TURN credentials are per authorization)
+    if cfg.has_provider(ProviderName::Dion) {
+        let _ = cfg.provider_data_for(ProviderName::Dion);
+    }
     Ok(())
 }
 
@@ -325,6 +329,7 @@ impl WorkerManager {
         let max_target = target_count(&manager.slots, ProviderName::Max);
         let workspace_target = target_count(&manager.slots, ProviderName::Workspace);
         let telemost_target = target_count(&manager.slots, ProviderName::Telemost);
+        let dion_target = target_count(&manager.slots, ProviderName::Dion);
         info!(
             workers,
             workers_vk_target = vk_target,
@@ -335,6 +340,7 @@ impl WorkerManager {
             workers_max_target = max_target,
             workers_vk_workspace_target = workspace_target,
             workers_telemost_target = telemost_target,
+            workers_dion_target = dion_target,
             startup_parallelism = STARTUP_PARALLELISM,
             "worker supervisors launched"
         );
@@ -508,6 +514,7 @@ impl WorkerManager {
         let mut wb_chat_workers = 0usize;
         let mut mine_turns_workers = 0usize;
         let mut workspace_workers = 0usize;
+        let mut dion_workers = 0usize;
         let vk_target = target_count(&self.slots, ProviderName::Vk);
         let jazz_target = target_count(&self.slots, ProviderName::Jazz);
         let ya_docs_target = target_count(&self.slots, ProviderName::YaDocs);
@@ -516,6 +523,7 @@ impl WorkerManager {
         let max_target = target_count(&self.slots, ProviderName::Max);
         let workspace_target = target_count(&self.slots, ProviderName::Workspace);
         let telemost_target = target_count(&self.slots, ProviderName::Telemost);
+        let dion_target = target_count(&self.slots, ProviderName::Dion);
         let mut cwnd_bytes = 0usize;
         let mut inflight_bytes = 0usize;
         let mut rtt_min_us = u128::MAX;
@@ -596,6 +604,7 @@ impl WorkerManager {
                     Some(ProviderName::WbChat) => wb_chat_workers += 1,
                     Some(ProviderName::MineTurns) => mine_turns_workers += 1,
                     Some(ProviderName::Workspace) => workspace_workers += 1,
+                    Some(ProviderName::Dion) => dion_workers += 1,
                     _ => {}
                 }
             }
@@ -614,6 +623,7 @@ impl WorkerManager {
             workers_max = max_workers,
             workers_telemost = telemost_workers,
             workers_wb_chat = wb_chat_workers,
+            workers_dion = dion_workers,
             workers_mine_turns = mine_turns_workers,
             workers_vk_workspace = workspace_workers,
             workers_vk_target = vk_target,
@@ -624,6 +634,7 @@ impl WorkerManager {
             workers_max_target = max_target,
             workers_vk_workspace_target = workspace_target,
             workers_telemost_target = telemost_target,
+            workers_dion_target = dion_target,
             turn_credentials_seen = self.bootstraps.credential_count(),
             cwnd_bytes,
             inflight_bytes,

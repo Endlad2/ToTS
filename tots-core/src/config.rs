@@ -27,12 +27,14 @@ pub enum ProviderName {
     Workspace,
     #[serde(rename = "mine-turns")]
     MineTurns,
+    #[serde(rename = "dion")]
+    Dion,
     #[serde(other)]
     Unknown,
 }
 
 impl ProviderName {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Vk,
         Self::Jazz,
         Self::YaDocs,
@@ -43,6 +45,7 @@ impl ProviderName {
         Self::WbChat,
         Self::Workspace,
         Self::MineTurns,
+        Self::Dion,
     ];
 
     pub fn parse(value: &str) -> Result<Self> {
@@ -57,6 +60,7 @@ impl ProviderName {
             "wb-chat" | "wbchat" => Ok(Self::WbChat),
             "vk-workspace" | "workspace" | "vk-teams" | "myteam" => Ok(Self::Workspace),
             "mine-turns" => Ok(Self::MineTurns),
+            "dion" => Ok(Self::Dion),
             other => Err(Error::Config(format!("unsupported provider {other:?}"))),
         }
     }
@@ -73,6 +77,7 @@ impl ProviderName {
             Self::WbChat => "wb-chat",
             Self::Workspace => "vk-workspace",
             Self::MineTurns => "mine-turns",
+            Self::Dion => "dion",
             Self::Unknown => "unknown",
         }
     }
@@ -272,6 +277,11 @@ fn validate_provider(provider: ProviderName, data: &Value) -> Result<()> {
         ProviderName::MineTurns => {
             crate::providers::mine_turns::worker_capacity(data)?;
         }
+        ProviderName::Dion => {
+            // Dion requires authorization_id and token (set after WebView login)
+            // The config itself is empty server-side; client stores auth locally
+            validate_dion_config(data)?;
+        }
         ProviderName::Unknown => return Err(Error::Config("unknown provider".into())),
     }
     Ok(())
@@ -307,6 +317,22 @@ fn validate_url_provider(name: &str, data: &Value) -> Result<()> {
             return Err(Error::Config(format!(
                 "provider_data.{name}.cookies values must be strings"
             )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_dion_config(data: &Value) -> Result<()> {
+    // Dion config is validated at runtime when getting TURN credentials
+    // The provider_data can contain optional region and use_srtp settings
+    if let Some(region) = data.get("region").and_then(Value::as_str) {
+        if region.trim().is_empty() {
+            return Err(Error::Config("provider_data.dion.region must not be empty".into()));
+        }
+    }
+    if let Some(use_srtp) = data.get("use_srtp") {
+        if !use_srtp.is_boolean() {
+            return Err(Error::Config("provider_data.dion.use_srtp must be a boolean".into()));
         }
     }
     Ok(())

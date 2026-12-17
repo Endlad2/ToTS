@@ -54,6 +54,8 @@ pub trait Provider: Send + Sync {
 pub(crate) mod native_channel;
 #[path = "../../../Providers/cups.rs"]
 pub mod cups;
+#[path = "../../../Providers/dion.rs"]
+pub mod dion;
 #[path = "../../../Providers/jazz.rs"]
 pub mod jazz;
 #[path = "../../../Providers/mail_docs.rs"]
@@ -87,6 +89,7 @@ pub fn make_provider(name: &ProviderName) -> Result<Box<dyn Provider>> {
         ProviderName::WbChat => Ok(Box::new(wb_chat::WbChatProvider)),
         ProviderName::Workspace => Ok(Box::new(workspace::WorkspaceProvider)),
         ProviderName::MineTurns => Ok(Box::new(mine_turns::MineTurnsProvider)),
+        ProviderName::Dion => Ok(Box::new(dion::DionProvider)),
         ProviderName::Unknown => Err(Error::Provider("unknown provider".into())),
     }
 }
