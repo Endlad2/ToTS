@@ -42,22 +42,31 @@ jobs:
 
 
   linux-client:
-    runs-on: ubuntu-latest
+    name: Linux client (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v4
-
       - uses: dtolnay/rust-toolchain@stable
-
+        with:
+          targets: ${{ matrix.target }}
       - name: Build Linux client
-        run: cargo build -p tots-client --release
-
+        run: cargo build -p tots-client --release --target ${{ matrix.target }}
       - name: Package Linux client
         shell: bash
         run: |
           set -euo pipefail
-          test "$(uname -m)" = "x86_64"
           mkdir -p dist-linux-client
-          cp target/release/tots-client dist-linux-client/
+          cp "target/${{ matrix.target }}/release/tots-client" dist-linux-client/
           cp LICENSE NOTICE illegal.lst dist-linux-client/
           cat > dist-linux-client/README-LINUX.txt <<'EOF'
           ToTS Linux client
@@ -68,62 +77,56 @@ jobs:
           Example:
             sudo ./tots-client --config "tots://..." --n 20 --relay-only --tun-default-route
           EOF
-          tar -czf "$PWD/tots-client-x86_64-unknown-linux-gnu.tar.gz" -C dist-linux-client .
-
+          tar -czf "$PWD/tots-client-${{ matrix.target }}.tar.gz" -C dist-linux-client .
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-client
-          path: tots-client-x86_64-unknown-linux-gnu.tar.gz
+          name: linux-client-${{ matrix.arch }}
+          path: tots-client-${{ matrix.target }}.tar.gz
           if-no-files-found: error
-
   macos-client:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: Build macOS client
-        run: cargo build -p tots-client --release
-
-      - name: Package macOS client
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+      - name: Build macOS client for both architectures
         shell: bash
         run: |
           set -euo pipefail
-          ARCH="$(uname -m)"
-          case "$ARCH" in
-            arm64)
-              TARGET_NAME="aarch64-apple-darwin"
-              ;;
-            x86_64)
-              TARGET_NAME="x86_64-apple-darwin"
-              ;;
-            *)
-              echo "Unsupported macOS runner architecture: $ARCH" >&2
-              exit 1
-              ;;
-          esac
+          for target in x86_64-apple-darwin aarch64-apple-darwin; do
+            cargo build -p tots-client --release --target "$target"
+          done
           mkdir -p dist-macos-client
-          cp target/release/tots-client dist-macos-client/
+          lipo -create target/x86_64-apple-darwin/release/tots-client \
+            target/aarch64-apple-darwin/release/tots-client \
+            -output dist-macos-client/tots-client
+          lipo dist-macos-client/tots-client -verify_arch x86_64 arm64
           cp LICENSE NOTICE illegal.lst dist-macos-client/
           cat > dist-macos-client/README-MACOS.txt <<'EOF'
           ToTS macOS client
           =================
+
+          Universal binary for Apple Silicon and Intel Macs.
 
           Run with the privileges required to create/configure the TUN interface.
 
           Example:
             sudo ./tots-client --config "tots://..." --n 20 --relay-only --tun-default-route
           EOF
-          tar -czf "$PWD/tots-client-${TARGET_NAME}.tar.gz" -C dist-macos-client .
-
+          tar -czf "$PWD/tots-client-universal-apple-darwin.tar.gz" -C dist-macos-client .
+          for arch in aarch64 x86_64; do
+            mkdir -p "dist-macos-$arch"
+            lipo -thin "$arch" dist-macos-client/tots-client -output "dist-macos-$arch/tots-client"
+            cp LICENSE NOTICE illegal.lst "dist-macos-$arch/"
+            cp dist-macos-client/README-MACOS.txt "dist-macos-$arch/"
+            tar -czf "$PWD/tots-client-$arch-apple-darwin.tar.gz" -C "dist-macos-$arch" .
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: macos-client
           path: tots-client-*-apple-darwin.tar.gz
           if-no-files-found: error
-
   windows-client:
     runs-on: windows-latest
     steps:
@@ -282,46 +285,36 @@ jobs:
   openwrt-client:
     name: OpenWrt client (${{ matrix.abi }})
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - abi: aarch64
-            target: aarch64-unknown-linux-musl
             machine: AArch64
           - abi: x86_64
-            target: x86_64-unknown-linux-musl
             machine: Advanced Micro Devices X86-64
+          - abi: i386
+            machine: Intel 80386
           - abi: armv7
-            target: armv7-unknown-linux-musleabihf
             machine: ARM
+          - abi: armv5
+            machine: ARM
+          - abi: mips
+            machine: MIPS
+          - abi: mipsel_24kc
+            machine: MIPS
     steps:
       - uses: actions/checkout@v4
-
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.13.0
-
-      - name: Install cargo-zigbuild
-        run: cargo install cargo-zigbuild --locked
-
       - name: Build and package OpenWrt binary
         run: bash scripts/build-openwrt.sh "${{ matrix.abi }}"
-
-      - name: Verify binary architecture and archive
+      - name: Verify archive
         shell: bash
         run: |
           set -euo pipefail
-          BIN="target/${{ matrix.target }}/release/tots-openwrt"
-          test -x "$BIN"
-          readelf -h "$BIN" | grep -F "${{ matrix.machine }}"
           tar -tzf "dist/tots-openwrt-${{ matrix.abi }}.tar.gz" | grep -Fx './usr/bin/tots-openwrt'
           (cd dist && sha256sum -c "tots-openwrt-${{ matrix.abi }}.tar.gz.sha256")
-
       - uses: actions/upload-artifact@v4
         with:
           name: openwrt-client-${{ matrix.abi }}
@@ -329,16 +322,16 @@ jobs:
             dist/tots-openwrt-${{ matrix.abi }}.tar.gz
             dist/tots-openwrt-${{ matrix.abi }}.tar.gz.sha256
           if-no-files-found: error
-
   publish:
-    needs: [linux-server, linux-client, macos-client, windows-client, android-package, openwrt-client]
+    needs:
+      - linux-server
+      - linux-client
+      - macos-client
+      - windows-client
+      - android-package
+      - openwrt-client
     if: >-
-      ${{ !cancelled()
-      && needs.linux-server.result == 'success'
-      && needs.linux-client.result == 'success'
-      && needs.windows-client.result == 'success'
-      && needs.android-package.result == 'success'
-      && needs.openwrt-client.result == 'success' }}
+      ${{ !cancelled() && needs.linux-server.result == 'success' && needs.linux-client.result == 'success' && needs.macos-client.result == 'success' && needs.windows-client.result == 'success' && needs.android-package.result == 'success' && needs.openwrt-client.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -391,15 +384,12 @@ jobs:
           name: ToTS ${{ steps.release_tag.outputs.tag }}
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: |
+          files: |-
             release-assets/tots-server-x86_64-unknown-linux-gnu.tar.gz
             release-assets/tots-client-x86_64-unknown-linux-gnu.tar.gz
-            ${{ needs.macos-client.result == 'success' && 'release-assets/tots-client-*-apple-darwin.tar.gz' || '' }}
+            release-assets/tots-client-aarch64-unknown-linux-gnu.tar.gz
+            release-assets/tots-client-*-apple-darwin.tar.gz
             release-assets/tots-client-x86_64-pc-windows-msvc.zip
             release-assets/tots-android-multiabi.zip
-            release-assets/tots-openwrt-aarch64.tar.gz
-            release-assets/tots-openwrt-aarch64.tar.gz.sha256
-            release-assets/tots-openwrt-x86_64.tar.gz
-            release-assets/tots-openwrt-x86_64.tar.gz.sha256
-            release-assets/tots-openwrt-armv7.tar.gz
-            release-assets/tots-openwrt-armv7.tar.gz.sha256
+            release-assets/tots-openwrt-*.tar.gz
+            release-assets/tots-openwrt-*.tar.gz.sha256

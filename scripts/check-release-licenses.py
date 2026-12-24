@@ -10,11 +10,16 @@ import zipfile
 EXPECTED = (
     "tots-server-x86_64-unknown-linux-gnu.tar.gz",
     "tots-client-x86_64-unknown-linux-gnu.tar.gz",
+    "tots-client-aarch64-unknown-linux-gnu.tar.gz",
     "tots-client-x86_64-pc-windows-msvc.zip",
     "tots-android-multiabi.zip",
     "tots-openwrt-aarch64.tar.gz",
     "tots-openwrt-x86_64.tar.gz",
+    "tots-openwrt-i386.tar.gz",
     "tots-openwrt-armv7.tar.gz",
+    "tots-openwrt-armv5.tar.gz",
+    "tots-openwrt-mips.tar.gz",
+    "tots-openwrt-mipsel_24kc.tar.gz",
 )
 DOCS = ("LICENSE", "NOTICE", "illegal.lst")
 ROOT = Path(__file__).resolve().parents[1]
