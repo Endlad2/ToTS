@@ -117,7 +117,9 @@ jobs:
           tar -czf "$PWD/tots-client-universal-apple-darwin.tar.gz" -C dist-macos-client .
           for arch in aarch64 x86_64; do
             mkdir -p "dist-macos-$arch"
-            lipo -thin "$arch" dist-macos-client/tots-client -output "dist-macos-$arch/tots-client"
+            lipo_arch=$arch
+            if [ "$arch" = aarch64 ]; then lipo_arch=arm64; fi
+            lipo -thin "$lipo_arch" dist-macos-client/tots-client -output "dist-macos-$arch/tots-client"
             cp LICENSE NOTICE illegal.lst "dist-macos-$arch/"
             cp dist-macos-client/README-MACOS.txt "dist-macos-$arch/"
             tar -czf "$PWD/tots-client-$arch-apple-darwin.tar.gz" -C "dist-macos-$arch" .
