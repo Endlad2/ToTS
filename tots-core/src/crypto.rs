@@ -14,7 +14,7 @@ pub struct PacketCrypto {
 }
 
 impl PacketCrypto {
-    pub fn derive(password: &str, device: Uuid) -> Result<Self> {
+    pub fn derive_key(password: &str, device: Uuid) -> Result<[u8; 32]> {
         let mut salt = Sha256::new();
         salt.update(b"ToTS v1 packet key");
         salt.update(device.as_bytes());
@@ -24,7 +24,15 @@ impl PacketCrypto {
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
             .hash_password_into(password.as_bytes(), &salt[..16], &mut key)
             .map_err(|_| Error::Crypto)?;
-        Ok(Self { key })
+        Ok(key)
+    }
+
+    pub fn from_key(key: [u8; 32]) -> Self {
+        Self { key }
+    }
+
+    pub fn derive(password: &str, device: Uuid) -> Result<Self> {
+        Self::derive_key(password, device).map(Self::from_key)
     }
 
     pub fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<([u8; 24], Vec<u8>)> {

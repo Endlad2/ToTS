@@ -278,14 +278,27 @@ impl WorkerManager {
         relay_only: bool,
         workers_percent: Option<&str>,
     ) -> Result<(Arc<Self>, mpsc::Receiver<Vec<u8>>)> {
-        validate_worker_request(&cfg, workers)?;
-        let provider_orders = worker_provider_orders(&cfg, workers, workers_percent)?;
         let key_config = cfg.clone();
         let crypto = tokio::task::spawn_blocking(move || {
             PacketCrypto::derive(&key_config.password, key_config.device_id)
         })
         .await
         .context("packet key derivation task failed")??;
+        Self::start_with_crypto(cfg, workers, relay_only, workers_percent, crypto).await
+    }
+
+    /// Start workers with a packet key derived outside the process. On iOS the
+    /// Network Extension has a 50 MiB Jetsam budget and cannot run the 64 MiB
+    /// Argon2id KDF, so the app derives the key and passes these exact bytes.
+    pub async fn start_with_crypto(
+        cfg: ConnectionConfig,
+        workers: usize,
+        relay_only: bool,
+        workers_percent: Option<&str>,
+        crypto: PacketCrypto,
+    ) -> Result<(Arc<Self>, mpsc::Receiver<Vec<u8>>)> {
+        validate_worker_request(&cfg, workers)?;
+        let provider_orders = worker_provider_orders(&cfg, workers, workers_percent)?;
         let bootstraps = Arc::new(BootstrapPool::new());
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (ready_epoch_tx, _) = watch::channel(0u64);
